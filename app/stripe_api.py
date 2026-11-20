@@ -65,8 +65,11 @@ def _request(method: str, path: str, data: Mapping[str, Any] | None = None,
         raise StripeError("Stripe is not configured (STRIPE_SECRET_KEY is unset).")
 
     body = urllib.parse.urlencode(encode_form(data or {})).encode()
+    url = f"{API_BASE}{path}"
+    if method == "GET" and data:
+        url = f"{url}?{body.decode()}"        # GET parameters ride in the URL
     request = urllib.request.Request(
-        f"{API_BASE}{path}",
+        url,
         data=body if method != "GET" else None,
         method=method,
     )
@@ -100,8 +103,17 @@ def create_checkout_session(*, order_number: str, email: str,
                             line_items: Iterable[Mapping[str, Any]],
                             success_url: str, cancel_url: str,
                             shipping_cents: int = 0, discount_cents: int = 0,
-                            metadata: Mapping[str, str] | None = None) -> dict:
+                            metadata: Mapping[str, str] | None = None,
+                            tax_customer: Mapping[str, Any] | None = None,
+                            shipping_tax_code: str = "") -> dict:
     """Create a Stripe Checkout Session and return {id, url}.
+
+    With `tax_customer` (app/sales_tax.py) Stripe Tax calculates sales tax:
+    a Customer is created carrying the validated shipping address -- which
+    Checkout uses for tax when it doesn't collect one itself -- and any
+    exemption; prices are tax-exclusive with each item's tax code, and the
+    shipping rate carries the Shipping tax code.  Stripe shows the tax as its
+    own line before the customer pays.
 
     In demo mode this returns a synthetic session pointing at the local
     confirmation route so the flow stays testable end to end.
@@ -131,7 +143,9 @@ def create_checkout_session(*, order_number: str, email: str,
                     "product_data": {
                         "name": item["name"],
                         "description": item.get("description") or None,
+                        "tax_code": (item.get("tax_code") or None) if tax_customer else None,
                     },
+                    "tax_behavior": "exclusive" if tax_customer else None,
                 },
             }
             for item in items
@@ -141,7 +155,7 @@ def create_checkout_session(*, order_number: str, email: str,
             "description": f"MOG Lifestyle {order_number}",
             "metadata": {"order_number": order_number},
         },
-        "automatic_tax": {"enabled": False},
+        "automatic_tax": {"enabled": bool(tax_customer)},
         "billing_address_collection": "auto",
         "expires_at": int(time.time()) + 30 * 60,
     }
@@ -151,6 +165,8 @@ def create_checkout_session(*, order_number: str, email: str,
                 "type": "fixed_amount",
                 "fixed_amount": {"amount": shipping_cents, "currency": config.currency},
                 "display_name": "Standard shipping",
+                "tax_behavior": "exclusive" if tax_customer else None,
+                "tax_code": (shipping_tax_code or None) if tax_customer else None,
             },
         }]
     if discount_cents:
@@ -162,16 +178,41 @@ def create_checkout_session(*, order_number: str, email: str,
             idempotency_key=f"coupon-{order_number}",
         )
         payload["discounts"] = [{"coupon": coupon["id"]}]
+    if tax_customer:
+        customer = _request("POST", "/customers", dict(tax_customer),
+                            idempotency_key=f"customer-{order_number}")
+        payload.pop("customer_email")       # the Customer carries the email
+        payload["customer"] = customer["id"]
 
     return _request("POST", "/checkout/sessions", payload,
                     idempotency_key=f"checkout-{order_number}")
 
 
-def retrieve_checkout_session(session_id: str) -> dict:
+def retrieve_checkout_session(session_id: str, *, with_tax: bool = False) -> dict:
+    """The session; `with_tax` also expands the per-jurisdiction tax lines."""
     if not config.payments_live or session_id.startswith("cs_demo_"):
         return {"id": session_id, "payment_status": "paid",
                 "payment_intent": f"pi_demo_{session_id[-10:]}", "demo": True}
-    return _request("GET", f"/checkout/sessions/{urllib.parse.quote(session_id)}")
+    params = {"expand": ["total_details.breakdown"]} if with_tax else None
+    return _request("GET", f"/checkout/sessions/{urllib.parse.quote(session_id)}",
+                    params)
+
+
+# ------------------------------------------------------------- Stripe Tax
+
+def tax_settings() -> dict:
+    """Stripe Tax settings: status ("active"/"pending") and head office."""
+    return _request("GET", "/tax/settings")
+
+
+def tax_registrations() -> dict:
+    """Where the account is registered to collect (Dashboard > Tax)."""
+    return _request("GET", "/tax/registrations", {"limit": 100})
+
+
+def calculate_tax(payload: Mapping[str, Any]) -> dict:
+    """A standalone Stripe Tax calculation (the admin address checker)."""
+    return _request("POST", "/tax/calculations", payload)
 
 
 def refund(payment_intent: str, *, amount_cents: int | None = None,

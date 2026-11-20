@@ -190,9 +190,50 @@ disagree with its own aisle. The same title (*Oversized T-Shirts*) exists in all
 three departments with distinct slugs, which is what makes the menu readable.
 
 **Sale** is derived, not a category: a product is on sale when it carries a
-`compare_cents` higher than its price. Nothing has to be re-filed to go on or
-off sale, and `/shop?on_sale=1` and the homepage band stay in agreement by
-construction.
+`compare_cents` higher than its price, and its card and page show a Sale
+badge with the old price struck through. The separate Sale page, its menu and
+footer links and the homepage Sale band were retired on 2026-11-18;
+`/shop?on_sale=1` now redirects to `/shop`.
+
+**Archive all products** (Admin → Products) takes every listed product off the
+store in one step. Products are archived, not deleted, so past orders keep
+them and any one can be listed again by setting its status back to Active.
+
+**Launch line-up** (`app/launch_lineup.py`): Gym Tee, moglifestyle tee and
+mog street tee, listed first in that order. `run.py` applies it once per
+database (the deploy's `run.py --migrate` does it on the live store): it
+archives whatever was still listed, adds the three tees, and records an
+audit-log marker so it never runs again and admin edits stick. Stock starts
+at 20 per size as a placeholder; set real numbers in Admin → Inventory.
+A second step adds the Gym Tee under Men too (`mens-gym-tee`, men's photos);
+it is a separate listing, so its stock is counted separately. Sizes are S, M,
+L and XL only; a third step removes the XXL an earlier version created.
+
+**Product page:** the size picker is a row of equal buttons with the chosen
+size filled and named above them (`.size-picker` / `.size-option` — its own
+class names, because the charts' legend `.swatch` used to shrink the old
+ones). A product with more than one photo shows them one at a time in one
+frame (`ui.photo_carousel`): swipe, arrows on the photo, or the dots below.
+It never moves by itself. The women's Gym Tee and the mog street tee have a
+back photo then a front photo (a fourth one-time step adds the fronts to
+listings an earlier version created); alt text says front/back from the file
+name (`catalog.photo_view`), so photos can be in any order.
+
+**Add to bag on previews** (`ui.quick_add`): every product card (shop,
+homepage sections, "You may also like") and every Men carousel slide has its
+own size buttons and a yellow Add to bag, posting to `/cart/add` like the
+product page. No size is preselected; the browser asks "Choose a size first."
+Homepage band grids use one gap both ways and, on desktop, as many columns as
+products (up to four). Bag, order and order-history pictures use the
+product's first photo (`catalog.thumbnail`).
+
+**Men carousel** (`ui.product_carousel`): the homepage Men section, and the
+top of the Men shop page until a filter is applied, show one product photo at
+a time in one frame with its name and price — every photo of every Men
+product, in Featured order. It rotates every 5 seconds; arrows, dots, a
+pause button, arrow keys and swipe let shoppers browse. Autoplay holds on
+hover, keyboard focus and hidden tabs, and never starts for reduced motion.
+Without JavaScript it is a plain swipeable strip.
 
 `catalog.navigation()` builds the header menu from this, dropping any empty
 category so the dropdown never advertises a dead end.

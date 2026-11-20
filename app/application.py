@@ -166,6 +166,8 @@ def create_app() -> Router:
             "build": _short_build(build_info().get("commit", "")),
             "payments": "live" if config.payments_live else "demo",
             "email": "smtp" if config.email_live else "console",
+            # off / stripe / misconfigured: see docs/SALES_TAX.md.
+            "sales_tax": sales_tax_status(),
             "products": db.scalar("SELECT count(*) FROM products", (), 0),
             # When the countdown ends, as this server reads it (docs/PREORDER.md).
             "launch": preorder.launch_status(),
@@ -221,6 +223,11 @@ def build_info() -> dict:
         except (OSError, ValueError):
             _BUILD = {}
     return _BUILD
+
+
+def sales_tax_status() -> str:
+    from . import sales_tax
+    return sales_tax.status_text()
 
 
 def _short_build(commit: str) -> str:

@@ -12,7 +12,8 @@ from .security import (
 )
 from .ui import (
     E, badge, button, csrf_input, empty_state, field, icon, layout, money,
-    page_header, pagination, product_grid, section_label, spam_trap,
+    page_header, pagination, photo_carousel, product_carousel, product_grid,
+    section_label, spam_trap,
     collection_notice,
 )
 from .web import HttpError, Request, Response, Router, html_response, json_response, redirect
@@ -24,24 +25,16 @@ router = Router()
 
 @router.get("/")
 def home(request: Request) -> Response:
-    marquee_items = [
-        "Free US shipping over " + money(config.free_shipping_threshold_cents),
-        "Built for the work", "Monochrome by design",
-        "Ships in 1\u20132 business days", "Thirty-day returns",
-    ]
-    marquee = "".join(f"<span>{E(t)}</span>" for t in marquee_items * 2)
-
     bands = "".join(
-        _department_band(slug, label)
+        _department_band(request, slug, label)
         for slug, label in catalog.DEPARTMENTS
         if slug != "general"
     )
     everyone = _department_band(
-        "general", "Everyone",
+        request, "general", "Everyone",
         lede="Black and white essentials that sit outside the split \u2014 "
              "worn by anyone, sized for everyone.",
     )
-    sale = _sale_band()
 
     content = f"""
 <section class="hero" data-hero>
@@ -68,21 +61,12 @@ def home(request: Request) -> Response:
 </section>
 
 <div class="page-body">
-<div class="marquee" aria-hidden="true"><div class="marquee__track">{marquee}</div></div>
-
 <div class="shell">
   {bands}
-  {sale}
   {everyone}
 </div>
 
 <section class="shell feature-row section--rule">
-  <div class="feature reveal">
-    {icon("check", size=22)}
-    <h3>Ships in 1\u20132 days</h3>
-    <p>Orders placed before 2pm MT leave the same day. Free over
-       {money(config.free_shipping_threshold_cents)}.</p>
-  </div>
   <div class="feature reveal">
     {icon("arrow", size=22)}
     <h3>Thirty-day returns</h3>
@@ -108,7 +92,6 @@ def home(request: Request) -> Response:
             "name": "MOG Lifestyle",
             "url": config.base_url,
             "email": config.store_email,
-            "telephone": config.store_phone,
             "image": config.url("/static/brand/og.jpg"),
             "logo": config.url("/static/brand/wordmark.png"),
             "sameAs": [url for _, url, _ in config.social_links],
@@ -120,7 +103,7 @@ _BAND_COPY = {
     "men": "Oversized and regular-fit cotton, and the work shirt that goes "
            "over both.",
     "women": "Oversized cotton, cropped cuts, and training kit built to be "
-             "trained in.",
+             "trained in and styled.",
 }
 
 
@@ -133,8 +116,17 @@ def _category_chips(categories, *, department: str) -> str:
     return f'<div class="band__categories">{chips}</div>' if chips else ""
 
 
-def _department_band(slug: str, label: str, *, lede: str = "") -> str:
-    products = catalog.for_department(slug, 4)
+def _department_band(request: Request, slug: str, label: str, *,
+                     lede: str = "") -> str:
+    if slug == "men":
+        # Rob, 2026-11-18: Men is one rotating carousel, a product at a time.
+        products = catalog.for_department(slug, MEN_CAROUSEL_LIMIT)
+        listing = product_carousel(products, label=label, key=f"{slug}-carousel",
+                                   request=request)
+    else:
+        products = catalog.for_department(slug, 4)
+        listing = product_grid(products, eager_first=0, request=request,
+                               per_row=len(products))
     if not products:
         return ""
     categories = [c for c in catalog.list_collections(slug) if c["product_count"]]
@@ -151,29 +143,12 @@ def _department_band(slug: str, label: str, *, lede: str = "") -> str:
       {button(f"All {label.lower()}", href=f"/shop?department={slug}", variant="quiet")}
     </div>
   </div>
-  {product_grid(products, eager_first=0)}
+  {listing}
 </section>
 """
 
 
-def _sale_band() -> str:
-    products = catalog.on_sale(4)
-    if not products:
-        return ""
-    return f"""
-<section class="band band--sale reveal" id="sale">
-  <div class="band__head">
-    <div>
-      {section_label("Marked down")}
-      <h2 class="display band__title">Sale</h2>
-      <p class="lede">Last of the run, end of a colourway, or simply the final
-         few. When they are gone they are gone.</p>
-    </div>
-    <div>{button("Shop all sale", href="/shop?on_sale=1", variant="solid")}</div>
-  </div>
-  {product_grid(products, eager_first=0)}
-</section>
-"""
+MEN_CAROUSEL_LIMIT = 8
 
 
 # --------------------------------------------------------------- shop
@@ -181,6 +156,11 @@ def _sale_band() -> str:
 @router.get("/shop")
 def shop(request: Request) -> Response:
     filters = catalog.Filters.from_request(request)
+    if filters.on_sale:
+        # The Sale page was retired; send old links and bookmarks to the shop.
+        query = filters.query_string(
+            on_sale="", sort="" if filters.sort == "featured" else filters.sort)
+        return redirect(f"/shop?{query}" if query else "/shop", status=302)
     products, total = catalog.search(filters)
     pages = max(1, -(-total // catalog.PAGE_SIZE))
     collections = catalog.list_collections(filters.department)
@@ -204,11 +184,6 @@ def shop(request: Request) -> Response:
              f"/shop?{filters.query_string(collection=c['slug'])}",
              filters.collection == c["slug"])
         for c in collections if c["product_count"]
-    )
-    sale_chip = chip(
-        f"On sale ({catalog.sale_count()})",
-        f"/shop?{filters.query_string(on_sale='' if filters.on_sale else '1')}",
-        filters.on_sale,
     )
     size_chips = "".join(
         chip(size,
@@ -243,12 +218,20 @@ def shop(request: Request) -> Response:
     )
 
     if products:
-        results = product_grid(products)
+        results = product_grid(products, request=request)
     elif filters.q:
         results = empty_state(
             "No matches",
             f"Nothing matched “{filters.q}”. Try a broader term or clear your filters.",
             button("Clear filters", href="/shop", variant="ghost"),
+        )
+    elif not catalog.has_products():
+        # Between drops the whole catalogue can be empty; don't offer
+        # "clear filters" when there is nothing behind them.
+        results = empty_state(
+            "New pieces are on the way",
+            "The next drop is being prepared. Join the list below to hear "
+            "the moment it lands.",
         )
     else:
         results = empty_state(
@@ -257,12 +240,22 @@ def shop(request: Request) -> Response:
             button("Clear filters", href="/shop", variant="ghost"),
         )
 
+    # The Men page opens with the same carousel as the homepage's Men section,
+    # until the shopper narrows the list down.
+    featured = ""
+    if (filters.department == "men" and filters.page == 1 and not (
+            filters.q or filters.collection or filters.sizes or filters.colors
+            or filters.max_price or filters.in_stock)):
+        featured = product_carousel(
+            catalog.for_department("men", MEN_CAROUSEL_LIMIT),
+            label="Men", key="men-carousel", request=request)
+        if featured:
+            featured = f'<div class="shop__feature">{featured}</div>'
+
     base = f"/shop?{filters.query_string()}" if filters.query_string() else "/shop"
     heading, eyebrow = "Shop", "Collection"
     if filters.q:
         heading, eyebrow = f"“{filters.q}”", "Search"
-    elif filters.on_sale:
-        heading, eyebrow = "Sale", "Marked down"
     elif filters.collection:
         match = db.one(
             "SELECT title, department FROM collections WHERE slug = ?",
@@ -276,9 +269,7 @@ def shop(request: Request) -> Response:
         eyebrow = "Department"
 
     lede = "Everything in the line, in black and white."
-    if filters.on_sale:
-        lede = "Last of the run, end of a colourway, or simply the final few."
-    elif filters.collection:
+    if filters.collection:
         # Category titles are plural, so "All <title> in the line" always reads.
         lede = f"All {heading.lower()} in the line."
     elif filters.department == "general":
@@ -305,12 +296,13 @@ def shop(request: Request) -> Response:
         {f'<div class="filters__group"><h2>Colour</h2><div class="filters__list">{color_chips}</div></div>' if color_chips else ''}
         <div class="filters__group">
           <h2>Availability</h2>
-          <div class="filters__list">{stock_chip}{sale_chip}</div>
+          <div class="filters__list">{stock_chip}</div>
         </div>
         {reset}
       </aside>
     </div>
     <div>
+      {featured}
       <div class="shop__toolbar">
         <p class="shop__count">{total} product{"" if total == 1 else "s"}</p>
         <form class="shop__sort" action="/shop" method="get">
@@ -326,7 +318,7 @@ def shop(request: Request) -> Response:
   </div>
 </div>
 """
-    active = "sale" if filters.on_sale else (filters.department or "")
+    active = filters.department or ""
     return html_response(layout(
         request, content, title=heading, active=active,
         description=f"Shop {heading} — MOG Lifestyle performance apparel.",
@@ -365,19 +357,32 @@ def product_detail(request: Request, slug: str) -> Response:
     in_stock = any(v["available"] > 0 for v in variants)
     first_available = next((v for v in variants if v["available"] > 0), None)
 
-    swatches = "".join(
+    def size_label(v) -> str:
+        return v["size"] or v["color"] or v["sku"]
+
+    size_options = "".join(
         f"""
-        <label class="swatch">
+        <label class="size-option">
           <input type="radio" name="variant_id" value="{v['id']}"
                  data-price="{money(v['effective_cents'])}"
-                 data-stock="{v['available']}"
+                 data-stock="{v['available']}" data-size="{E(size_label(v))}"
                  {'checked' if first_available and v['id'] == first_available['id'] else ''}
                  {'disabled' if v['available'] <= 0 else ''}>
-          <span>{E(v['size'] or v['color'] or v['sku'])}</span>
-        </label>
-        """
+          <span class="size-option__label">{E(size_label(v))}{'<span class="visually-hidden"> (sold out)</span>' if v['available'] <= 0 else ''}</span>
+        </label>"""
         for v in variants
     )
+    if size_options:
+        chosen = size_label(first_available) if first_available else ""
+        size_picker = f"""
+        <fieldset class="size-picker">
+          <legend class="size-picker__legend">Size<span class="size-picker__chosen"
+            data-size-chosen>{E(chosen)}</span></legend>
+          <div class="size-picker__options" style="--size-count:{len(variants)}">{size_options}
+          </div>
+        </fieldset>"""
+    else:
+        size_picker = '<p class="eyebrow">Size</p><p class="muted">One size</p>'
     details = "".join(
         f"<li>{E(line)}</li>"
         for line in (product["details"] or "").splitlines() if line.strip()
@@ -388,15 +393,14 @@ def product_detail(request: Request, slug: str) -> Response:
     ) + f'<span data-variant-price>{money(product["price_cents"])}</span>'
 
     images = catalog.image_list(product)
-    view_names = ["front", "back", "detail"]
-    gallery = "".join(
-        f'''<figure class="pdp__figure">
-        <img src="{E(src)}" alt="{E(product['title'])}{'' if not index else ' — ' + view_names[min(index, 2)] + ' view'}"
-             width="800" height="1000"
-             {'fetchpriority="high"' if not index else 'loading="lazy"'} decoding="async">
-      </figure>'''
-        for index, src in enumerate(images)
-    )
+
+    def photo_alt(src: str, index: int) -> str:
+        view = catalog.photo_view(src, index)
+        return f"{product['title']} — {view} view" if view else product["title"]
+
+    gallery = photo_carousel(
+        [(src, photo_alt(src, index)) for index, src in enumerate(images)],
+        label=f"{product['title']} photos", key="pdp-photos")
 
     related = catalog.related(product, 4)
     flags = []
@@ -422,10 +426,7 @@ def product_detail(request: Request, slug: str) -> Response:
 
       <form method="post" action="/cart/add" data-add-to-cart data-variant-form>
         {csrf_input(request)}
-        <fieldset style="border:0;padding:0;margin:0">
-          <legend class="eyebrow" style="margin-bottom:0">Size</legend>
-          <div class="swatches">{swatches or '<p class="muted">One size</p>'}</div>
-        </fieldset>
+        {size_picker}
         <div class="cluster">
           <div class="qty" style="margin-top:0">
             <button type="button" data-qty="down" aria-label="Decrease quantity">
@@ -437,7 +438,7 @@ def product_detail(request: Request, slug: str) -> Response:
             <button type="button" data-qty="up" aria-label="Increase quantity">
               {icon("plus", size=14)}</button>
           </div>
-          <button class="btn btn--solid" type="submit" style="flex:1"
+          <button class="btn btn--buy" type="submit" style="flex:1"
                   {'disabled' if not in_stock else ''}>
             {'Sold out' if not in_stock else 'Add to bag'}
           </button>
@@ -455,7 +456,7 @@ def product_detail(request: Request, slug: str) -> Response:
         <details>
           <summary>Shipping &amp; returns</summary>
           <div class="accordion__body">
-            <p>Ships in 1–2 business days from the USA. Free over
+            <p>Ships from the USA. Free over
                {money(config.free_shipping_threshold_cents)}; otherwise
                {money(config.shipping_flat_cents)} flat. Thirty-day returns on
                unworn items with tags attached.</p>
@@ -472,7 +473,7 @@ def product_detail(request: Request, slug: str) -> Response:
     </div>
   </div>
 
-  {f'<section class="section section--rule"><h2 class="display display--xs" style="margin-bottom:2rem">You may also like</h2>{product_grid(related)}</section>' if related else ''}
+  {f'<section class="section section--rule"><h2 class="display display--xs" style="margin-bottom:2rem">You may also like</h2>{product_grid(related, request=request)}</section>' if related else ''}
 </div>
 """
     return html_response(layout(
@@ -523,42 +524,50 @@ def _svg_response(request: Request, svg: str, cache_key: str) -> Response:
 
 @router.get("/about")
 def about(request: Request) -> Response:
+    # Rob's text, 2026-11-19, word for word.
     content = f"""
 <div class="shell">
-  {page_header("Built for the work", eyebrow="About",
-               lede="MOG Lifestyle makes apparel for people who treat training "
-                    "as a standard, not a hobby.")}
+  {page_header("Built for the work", eyebrow="About", lede=ABOUT_LEDE)}
   <div class="editorial section">
     <div class="editorial__media">
-      <img src="/static/img/campaign-tall.jpg" alt="" width="1080" height="1920" loading="lazy">
+      <img src="/static/img/about-duo.jpg"
+           alt="Two people in MOG Lifestyle tees, one black, one white"
+           width="1000" height="1250" loading="lazy">
     </div>
     <div class="prose">
-      <p>We started with one problem: training gear that either falls apart or
-         announces itself. We wanted neither. So we cut everything in black and
-         white, kept the branding to a whisper, and spent the budget on fabric.</p>
+      <p>We blend the performance of gym apparel with the comfort of everyday
+         wear. Black and white. Understated branding. Quality fabrics. Pieces you
+         can train in, unwind in, and reach for daily.</p>
       <h2>What we make</h2>
-      <p>Heavyweight jersey that holds its shape. Four-way stretch that moves in
-         every direction you do. Hardware that survives the gym bag. Every piece
-         is tested through a full training block before it goes on sale.</p>
-      <h2>Who it's for</h2>
-      <p>High achievers and people who train like it matters — whether that is a
-         5am lift, a long run, or the walk between the two. Our customers are
-         across the United States and range from sixteen to eighty-five.</p>
+      <p>Heavyweight jersey that holds its shape. Four-way stretch that moves
+         with you. Hardware that stands up to daily use.</p>
+      <h2>Who it’s for</h2>
+      <p>MOG Lifestyle represents people with a strong mindset who make
+         discipline a lifestyle.</p>
+      <p>People who show up, put in the work, and understand that progress comes
+         from consistency. Whether you’re heading into an early workout or taking
+         a day to recover, we make clothing that fits the way you live.</p>
       <h2>How we work</h2>
-      <p>Small drops. Honest stock counts. If it says three left, there are three
-         left. We would rather sell out than oversell.</p>
+      <p>Small drops. Honest stock counts. Care in every detail.</p>
+      <p>We put our budget into the fabric, fit, and construction of pieces
+         you’ll wear on repeat. If it says three left, there are three left. We
+         would rather sell out than oversell.</p>
     </div>
   </div>
 </div>
 """
-    return html_response(layout(request, content, title="About", active="about"))
+    return html_response(layout(request, content, title="About", active="about",
+                                description=ABOUT_LEDE))
+
+
+ABOUT_LEDE = ("MOG Lifestyle started with a simple idea: what you wear to train "
+              "should fit the rest of your day.")
 
 
 _POLICY_PAGES = {
     "shipping": ("Shipping & returns", "Policies", [
-        ("Shipping", "Orders placed before 2pm Mountain Time ship the same "
-                     "business day. Standard delivery runs 2–5 business days "
-                     "inside the continental United States."),
+        ("Shipping", "Once your order ships, standard delivery runs 2–5 "
+                     "business days inside the continental United States."),
         ("Rates", "Flat $8 anywhere in the US. Free on orders over $150."),
         ("Returns", "Thirty days from delivery on unworn items with tags "
                     "attached. Start a return from your account, or email us "
@@ -584,7 +593,7 @@ _POLICY_PAGES = {
     "privacy": ("Privacy", "Legal", [
         ("Who we are", f"MOG Lifestyle is the business responsible for this store. "
                         f"Business address: {config.store_address}. For privacy questions, "
-                        f"contact {config.store_email} or {config.store_phone}."),
+                        f"contact {config.store_email}."),
         ("Information we collect", "We may collect identifiers and contact details "
          "such as name, email, phone, account credentials, and IP address; shipping "
          "and billing-related details; order, cart, return, refund, and support history; "
@@ -656,7 +665,7 @@ _POLICY_PAGES = {
                   "adding it and paying, we cancel that line and refund it in full."),
         ("Liability", "Our liability for any order is limited to the amount you "
                       "paid for it."),
-        ("Contact", f"{config.store_email} · {config.store_phone}"),
+        ("Contact", config.store_email),
     ]),
 }
 
@@ -698,7 +707,7 @@ def contact_form(request: Request, errors: dict | None = None,
     content = f"""
 <div class="shell">
   {page_header("Contact", eyebrow="Say hello",
-               lede="Questions about sizing, an order, or a wholesale enquiry — "
+               lede="Questions about sizing or an order — "
                     "we reply within one business day.")}
   <div class="split section" style="padding-top:0">
     <form method="post" action="/contact" class="stack">
@@ -722,8 +731,7 @@ def contact_form(request: Request, errors: dict | None = None,
     </form>
     <aside class="prose">
       <h2>Direct</h2>
-      <p><a href="mailto:{E(config.store_email)}">{E(config.store_email)}</a><br>
-         {E(config.store_phone)}</p>
+      <p><a href="mailto:{E(config.store_email)}">{E(config.store_email)}</a></p>
       <h2>Order support</h2>
       <p>Have your order number ready — it looks like MOG-4021 and is in your
          confirmation email. You can also see every order in

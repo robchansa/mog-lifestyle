@@ -13,7 +13,7 @@ import urllib.parse
 from datetime import datetime, timedelta, timezone
 from typing import Any
 
-from . import accounts, catalog, db, discounts, mailer, orders
+from . import accounts, catalog, db, discounts, mailer, orders, sales_tax, stripe_api
 from .config import config
 from .security import audit, slugify
 from .ui import (
@@ -54,7 +54,7 @@ def require_admin(request: Request):
     """Administrators only: revenue and customer analytics are not staff tools."""
     user = require_staff(request)
     if user["role"] != "admin":
-        raise HttpError(403, "Analytics is limited to administrators.")
+        raise HttpError(403, "This page is limited to administrators.")
     return user
 
 
@@ -348,8 +348,12 @@ def admin_order_detail(request: Request, order_id: int) -> Response:
            <span>-{money(order['discount_cents'])}</span></div>''' if order['discount_cents'] else ''}
       <div class="summary__row"><span>Shipping</span>
         <span>{money(order['shipping_cents'])}</span></div>
-      {f'''<div class="summary__row"><span>Tax</span>
-           <span>{money(order['tax_cents'])}</span></div>''' if order['tax_cents'] else ''}
+      <div class="summary__row"><span>Sales tax
+          {badge(sales_tax.STATUS_LABELS.get(order['tax_status'], order['tax_status']),
+                 "low" if order['tax_status'] == "review" else "muted")}</span>
+        <span>{money(order['tax_cents'])}</span></div>
+      {"".join(f'''<div class="summary__row summary__row--muted"><span>{E(line.label)}</span>
+           <span>{money(line.amount_cents)}</span></div>''' for line in sales_tax.breakdown(order))}
       <div class="summary__row summary__total"><span>Total</span>
         <span>{money(order['total_cents'])}</span></div>
     </div>
@@ -492,6 +496,13 @@ def admin_products(request: Request) -> Response:
          f'<a class="btn btn--quiet btn--small" href="/product/{E(p["slug"])}">View</a></div>']
         for p in rows
     ]
+    listed = catalog.has_products()
+    archive_all = f"""
+<form method="post" action="/admin/products/archive-all"
+      data-confirm="Take every product off the store? Each one is kept here as Archived and can be listed again by setting it back to Active.">
+  {csrf_input(request)}
+  <button class="btn btn--small btn--ghost" type="submit">Archive all products</button>
+</form>""" if listed else ""
     content = f"""
 <form class="filter-bar" method="get" action="/admin/products">
   <input name="q" value="{E(filters.q)}" placeholder="Search products">
@@ -501,7 +512,8 @@ def admin_products(request: Request) -> Response:
 price shows a sale; leave it blank to remove the sale. Use Edit details to update the product.</p>
 <div class="panel">
   <div class="panel__head"><h2>{total} product(s)</h2>
-    <a class="btn btn--small btn--solid" href="/admin/products/new">New product</a></div>
+    <div class="cluster">{archive_all}
+    <a class="btn btn--small btn--solid" href="/admin/products/new">New product</a></div></div>
   {table(["Product", "Collection", "Status", "Price", "Stock", ""], product_rows,
          empty="No products yet.")}
 </div>
@@ -588,6 +600,10 @@ def _product_form(request: Request, product: Any = None,
              options=[("", "None")] + [(str(c["id"]), c["title"]) for c in collections])}
       {field("status", "Status", value=value("status", "active"),
              options=[("active", "Active"), ("draft", "Draft"), ("archived", "Archived")])}
+      {field("tax_code", "Sales tax category", value=value("tax_code", sales_tax.CLOTHING),
+             options=list(sales_tax.TAX_CODES),
+             hint="Tells Stripe Tax how this product is taxed in each state "
+                  "(e.g. states with clothing exemptions). Clothing for apparel.")}
       {field("art_seed", "Fallback artwork", value=value("art_seed", "tee-0"),
              options=[(s, s) for s in seeds],
              hint="Used only when no photography is set below.")}
@@ -650,6 +666,9 @@ def _read_product_fields(request: Request) -> dict[str, Any]:
         **prices,
         "collection_id": int(collection) if collection.isdigit() else None,
         "status": request.get("status", "active"),
+        "tax_code": (request.get("tax_code")
+                     if request.get("tax_code") in dict(sales_tax.TAX_CODES)
+                     else sales_tax.CLOTHING),
         "art_seed": request.get("art_seed", "tee-0"),
         "images": "\n".join(
             line.strip() for line in request.get_raw("images").splitlines()
@@ -710,6 +729,20 @@ def admin_product_update(request: Request, product_id: int) -> Response:
     catalog.upsert_variants(product_id, _parse_variants(request.get_raw("variants")))
     audit("product.update", actor=_actor(request), subject=fields["slug"])
     return redirect(f"/admin/products/{product_id}", flash="Product saved.")
+
+
+@router.post("/admin/products/archive-all")
+def admin_products_archive_all(request: Request) -> Response:
+    """Take the whole catalogue off the storefront in one step."""
+    require_staff(request)
+    slugs = catalog.archive_all_products()
+    if not slugs:
+        return redirect("/admin/products", flash="No listed products to archive.",
+                        tone="info")
+    audit("product.archive_all", actor=_actor(request), subject=f"{len(slugs)} products",
+          detail=", ".join(slugs)[:2000])
+    return redirect("/admin/products",
+                    flash=f"Archived {len(slugs)} product(s). They no longer appear on the store.")
 
 
 @router.post("/admin/products/<int:product_id>/price")
@@ -790,7 +823,8 @@ def admin_inventory_update(request: Request) -> Response:
 
 @router.get("/admin/customers")
 def admin_customers(request: Request) -> Response:
-    require_staff(request)
+    user = require_staff(request)
+    is_admin = user["role"] == "admin"
     search = request.get("q")
     where, params = "1 = 1", []
     if search:
@@ -811,7 +845,10 @@ def admin_customers(request: Request) -> Response:
          f'<span class="num">{u["order_count"]}</span>',
          f'<span class="num">{money(u["spend"])}</span>',
          "Yes" if u["marketing_opt_in"] else "—",
-         E(u["created_at"][:10])]
+         E(u["created_at"][:10]),
+         f'<a href="/admin/customers/{u["id"]}/tax-exemption">'
+         f'{"On file" if sales_tax.exemption_for(u) else "Add"}</a>'
+         if is_admin else ("On file" if sales_tax.exemption_for(u) else "—")]
         for u in rows
     ]
     content = f"""
@@ -821,13 +858,202 @@ def admin_customers(request: Request) -> Response:
 </form>
 <div class="panel">
   <div class="panel__head"><h2>{len(rows)} customer(s)</h2></div>
-  {table(["Customer", "Role", "Orders", "Lifetime", "Marketing", "Joined"],
+  {table(["Customer", "Role", "Orders", "Lifetime", "Marketing", "Joined",
+          "Tax exemption"],
          customer_rows, empty="No customers yet.")}
 </div>
 {_mailing_list_panel()}
 """
     return html_response(admin_layout(request, content, title="Customers",
                                       active="/admin/customers"))
+
+
+# -------------------------------------------------------- tax exemptions
+
+@router.get("/admin/customers/<int:user_id>/tax-exemption")
+def admin_tax_exemption(request: Request, user_id: int, error: str = "") -> Response:
+    """Record a customer's sales tax exemption certificate (admins only).
+
+    Applied at checkout only when that customer is signed in and the
+    certificate hasn't expired; Stripe Tax then treats them as exempt.
+    """
+    require_admin(request)
+    customer = db.one("SELECT * FROM users WHERE id = ?", (user_id,))
+    if customer is None:
+        raise HttpError(404, "Customer not found.")
+    current = sales_tax.exemption_for(customer)
+    content = f"""
+<div class="panel" style="max-width:40rem">
+  <div class="panel__head"><h2>Tax exemption · {E(customer['email'])}</h2></div>
+  <div class="panel__body">
+    <p class="muted">Only record an exemption from a completed certificate the
+      customer gave you (Idaho: Form ST-101, Sales Tax Resale or Exemption
+      Certificate). Keep the certificate on file. While it is valid and the
+      customer is signed in, Stripe Tax charges them no sales tax.</p>
+    {f'<div class="form-error">{E(error)}</div>' if error else ''}
+    {f'<p>{badge("On file", "paid")}</p>' if current else ''}
+    <form method="post" action="/admin/customers/{user_id}/tax-exemption" class="stack">
+      {csrf_input(request)}
+      {field("certificate", "Certificate number or reference",
+             value=customer["tax_exempt_certificate"],
+             hint="Leave blank and save to remove the exemption.")}
+      {field("state", "Issuing state (two letters)", value=customer["tax_exempt_state"])}
+      {field("until", "Valid until (optional)", type_="date",
+             value=customer["tax_exempt_until"] or "")}
+      <button class="btn btn--small btn--solid" type="submit">Save exemption</button>
+    </form>
+  </div>
+</div>
+"""
+    return html_response(admin_layout(request, content, title="Tax exemption",
+                                      active="/admin/customers"))
+
+
+@router.post("/admin/customers/<int:user_id>/tax-exemption")
+def admin_tax_exemption_save(request: Request, user_id: int) -> Response:
+    require_admin(request)
+    customer = db.one("SELECT * FROM users WHERE id = ?", (user_id,))
+    if customer is None:
+        raise HttpError(404, "Customer not found.")
+    certificate = request.get("certificate")[:80].strip()
+    state = request.get("state")[:2].strip().upper()
+    until = request.get("until")[:10].strip()
+    if certificate and not re.fullmatch(r"[A-Z]{2}", state):
+        return admin_tax_exemption(request, user_id,
+                                   error="Enter the two-letter state that issued it.")
+    if until:
+        try:
+            datetime.strptime(until, "%Y-%m-%d")
+        except ValueError:
+            return admin_tax_exemption(request, user_id, error="Enter a valid date.")
+    with db.tx():
+        db.update("users", "id = ?", (user_id,),
+                  tax_exempt_certificate=certificate,
+                  tax_exempt_state=state if certificate else "",
+                  tax_exempt_until=(until or None) if certificate else None)
+    audit("tax.exemption", actor=_actor(request), subject=customer["email"],
+          detail=f"{state} {certificate} until {until or 'no expiry'}" if certificate
+                 else "removed")
+    return redirect("/admin/customers",
+                    flash="Exemption saved." if certificate else "Exemption removed.")
+
+
+# --------------------------------------------------------------- sales tax
+
+@router.get("/admin/sales-tax")
+def admin_sales_tax(request: Request, results: list | None = None) -> Response:
+    """Where tax stands, what Stripe is set up to collect, and the evidence."""
+    require_admin(request)
+    mode = sales_tax.status_text()
+    live = config.payments_live
+
+    stripe_panel = '<p class="muted">Stripe isn\'t connected here (demo mode), so ' \
+                   'its tax settings can\'t be read.</p>'
+    if live:
+        try:
+            settings = stripe_api.tax_settings()
+            head = ((settings.get("head_office") or {}).get("address") or {})
+            stripe_panel = (
+                f'<p>Stripe Tax status: {badge(str(settings.get("status", "unknown")), "paid" if settings.get("status") == "active" else "low")}</p>'
+                f'<p class="muted">Head office (ship-from): '
+                f'{E(", ".join(x for x in (head.get("line1"), head.get("city"), head.get("state"), head.get("postal_code")) if x) or "not set")}</p>')
+        except stripe_api.StripeError as exc:
+            stripe_panel = f'<p class="form-error">Couldn\'t read Stripe Tax settings: {E(exc)}</p>'
+        try:
+            registrations = stripe_api.tax_registrations().get("data") or []
+            where = [
+                f'{E(r.get("country", ""))} {E(((r.get("country_options") or {}).get("us") or {}).get("state", ""))}'
+                f' · {E(r.get("status", ""))}'
+                for r in registrations
+            ]
+            stripe_panel += ("<p>Registrations: " + (", ".join(where) or
+                             "<strong>none</strong> — Stripe collects nothing until "
+                             "you add one") + "</p>")
+        except stripe_api.StripeError as exc:
+            stripe_panel += f'<p class="form-error">Couldn\'t read registrations: {E(exc)}</p>'
+
+    review = sales_tax.needs_review()
+    review_rows = [[f'<a href="/admin/orders/{o["id"]}">{E(o["number"])}</a>',
+                    money(o["tax_cents"]), E(o["created_at"][:16])] for o in review]
+
+    result_rows = []
+    for label, expect, outcome in results or []:
+        if outcome.get("ok"):
+            detail = "; ".join(
+                f'{E(r["state"])} {E(r["type"])} {E(r["rate"])}% {money(r["amount"])} ({E(r["reason"])})'
+                for r in outcome["rows"]) or "no breakdown"
+            got = f'{money(outcome["tax_cents"])} — {detail}'
+        else:
+            got = f'<span class="form-error">{E(outcome.get("error", "failed"))}</span>'
+        result_rows.append([E(label), E(expect), got])
+
+    sources = [[E(src["topic"]), E(src["fact"]) +
+                (f'<br><strong>Flag:</strong> {E(src["flag"])}' if src["flag"] else ""),
+                f'<a href="{E(src["url"])}" rel="noopener" target="_blank">{E(src["url"].split("/")[2])}</a>',
+                E(src["page_updated"] or "—"), E(src["verified"])]
+               for src in sales_tax.SOURCES]
+
+    content = f"""
+<div class="panel">
+  <div class="panel__head"><h2>Collection</h2></div>
+  <div class="panel__body">
+    <p>Mode: {badge(mode, "paid" if mode == "stripe" else "muted")}</p>
+    <p class="muted">Set with <code>MOG_SALES_TAX</code> in the server's settings
+      file: <code>off</code> adds no tax; <code>stripe</code> has Stripe Tax
+      calculate it from each customer's shipping address and stops checkout if
+      it can't. Turn it on only after you hold an Idaho seller's permit and have
+      added the Idaho registration in Stripe (docs/SALES_TAX.md).</p>
+    {stripe_panel}
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel__head"><h2>Check addresses</h2></div>
+  <div class="panel__body">
+    <p class="muted">Asks Stripe Tax what it would charge on a $44.98 tee with $8
+      shipping at representative addresses, compared with what the official
+      sources lead us to expect. No payment is made. Run it in Stripe test mode
+      before switching collection on, and again after any registration change.</p>
+    <form method="post" action="/admin/sales-tax/check">
+      {csrf_input(request)}
+      <button class="btn btn--small btn--solid" type="submit"
+              {'disabled' if not live else ''}>Run the address checks</button>
+      {'' if live else '<span class="muted"> Needs Stripe keys.</span>'}
+    </form>
+    {table(["Address", "Expected (sources)", "Stripe Tax returned"], result_rows,
+           empty="Not run yet.") if results is not None else ''}
+  </div>
+</div>
+
+<div class="panel">
+  <div class="panel__head"><h2>Orders needing review ({len(review)})</h2></div>
+  {table(["Order", "Tax charged", "Placed"], review_rows,
+         empty="None. Orders land here if Stripe's tax calculation was incomplete.")}
+</div>
+
+<div class="panel">
+  <div class="panel__head"><h2>Sources</h2></div>
+  <p class="muted" style="padding:0 1.2rem">Every rule this setup relies on, where
+    it was read and when. Re-check yearly and whenever Idaho or Stripe changes
+    something. Flags mark what the official pages didn't settle.</p>
+  {table(["Topic", "What it says", "Source", "Page updated", "Verified"], sources)}
+</div>
+"""
+    return html_response(admin_layout(request, content, title="Sales tax",
+                                      active="/admin/sales-tax"))
+
+
+@router.post("/admin/sales-tax/check")
+def admin_sales_tax_check(request: Request) -> Response:
+    require_admin(request)
+    if not config.payments_live:
+        return redirect("/admin/sales-tax", flash="Needs Stripe keys.", tone="error")
+    results = [(c.label, c.expect, sales_tax.preview(c.address))
+               for c in sales_tax.REPRESENTATIVE_ADDRESSES]
+    audit("tax.check", actor=_actor(request),
+          detail=", ".join(f"{label}: {r.get('tax_cents', 'error')}"
+                           for label, _, r in results))
+    return admin_sales_tax(request, results)
 
 
 # ------------------------------------------------------------ mailing list

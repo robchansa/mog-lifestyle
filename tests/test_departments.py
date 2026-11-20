@@ -195,11 +195,12 @@ class HeaderTests(StoreTestCase):
         self.assertEqual(markup.count('aria-controls="shop-menu"'), 3)
         self.assertEqual(markup.count("data-nav-trigger"), 3)
 
-    def test_sale_appears_only_while_something_is_reduced(self):
-        self.assertIn('href="/shop?on_sale=1"', self._header())
-        with db.tx():
-            db.execute("UPDATE products SET compare_cents = NULL")
-        self.assertNotIn('href="/shop?on_sale=1"', self._header())
+    def test_there_is_no_sale_link_even_with_reduced_products(self):
+        """The Sale page was retired (2026-11-18); reductions show as badges only."""
+        self.assertTrue(catalog.sale_count(), "the seed should include reduced products")
+        header = self._header()
+        self.assertNotIn("on_sale=1", header)
+        self.assertNotIn(">Sale<", header)
 
     def test_the_panel_opens_on_hover_focus_and_click(self):
         self.assertIn(".nav:hover .megamenu", CSS)
@@ -239,7 +240,6 @@ class ShopCopyTests(StoreTestCase):
     def test_the_lede_follows_the_filter(self):
         self.assertIn("black and white", self._lede({}))
         self.assertIn("training kit", self._lede({"department": ["women"]}))
-        self.assertIn("final few", self._lede({"on_sale": ["1"]}))
         self.assertIn("outside the split", self._lede({"department": ["general"]}))
 
     def test_category_ledes_read_grammatically(self):
@@ -347,13 +347,13 @@ class HomepageSectionTests(StoreTestCase):
         route, params = create_app().match("GET", "/")
         self.home = route.handler(request, **params).body.decode()
 
-    def test_the_three_requested_sections_are_present(self):
-        for anchor in ("men", "women", "sale"):
+    def test_the_department_sections_are_present(self):
+        for anchor in ("men", "women"):
             with self.subTest(anchor=anchor):
                 self.assertIn(f'id="{anchor}"', self.home)
 
     def test_sections_appear_in_order(self):
-        order = [self.home.index(f'id="{a}"') for a in ("men", "women", "sale")]
+        order = [self.home.index(f'id="{a}"') for a in ("men", "women")]
         self.assertEqual(order, sorted(order))
 
     def test_each_section_lists_its_categories(self):
@@ -369,13 +369,10 @@ class HomepageSectionTests(StoreTestCase):
     def test_each_section_links_to_its_department(self):
         self.assertIn('href="/shop?department=men"', self.home)
         self.assertIn('href="/shop?department=women"', self.home)
-        self.assertIn('href="/shop?on_sale=1"', self.home)
 
-    def test_the_sale_section_shows_only_reduced_products(self):
-        section = self.home[self.home.index('id="sale"'):]
-        section = section[:section.index("</section>")]
-        self.assertEqual(section.count("badge--sale"), section.count("card__flags"))
-        self.assertIn("price__was", section)
+    def test_there_is_no_sale_section(self):
+        self.assertNotIn('id="sale"', self.home)
+        self.assertNotIn("on_sale=1", self.home)
 
     def test_each_band_shows_exactly_four_products(self):
         """A fixed column count depends on a fixed product count."""
@@ -388,11 +385,21 @@ class HomepageSectionTests(StoreTestCase):
                 self.assertLessEqual(section.count('<article class="card">'), 4)
 
     def test_the_band_grid_has_no_dangling_cell(self):
-        """Auto-fill gave 3 columns for 4 products -- two empty cells per band."""
-        self.assertIn(".band .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }",
-                      CSS)
-        wide = CSS[CSS.index("@media (min-width: 900px)"):]
-        self.assertIn("repeat(4, minmax(0, 1fr))", wide[:400])
+        """Auto-fill gave 3 columns for 4 products -- two empty cells per band.
+
+        Columns are fixed: two on a phone, and on desktop as many as the band
+        has products (up to four), with one gap both ways (Rob, 2026-11-19)."""
+        rule = css_rule(".band .grid")
+        self.assertIn("grid-template-columns: repeat(2, minmax(0, 1fr))", rule)
+        self.assertRegex(rule, r"(?<![-\w])gap: [^;]+;", "one gap for rows and columns")
+        self.assertNotIn("row-gap", rule)
+        self.assertNotIn("column-gap", rule)
+        self.assertIn(".band .grid { grid-template-columns: repeat(var(--cols, 4), "
+                      "minmax(0, 1fr)); }", CSS)
+        women = self.home[self.home.index('id="women"'):]
+        women = women[:women.index("</section>")]
+        count = women.count('<article class="card">')
+        self.assertIn(f'style="--cols:{count}"', women)
 
     def test_nothing_doubles_the_gap_before_the_footer(self):
         rule = css_rule(".site-footer")

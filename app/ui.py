@@ -12,13 +12,14 @@ import html
 import json
 from typing import Any, Iterable, Mapping, Sequence
 
-from .catalog import image_list
+from .catalog import has_photography, image_list, photo_view
 from .config import config
 from .web import Request, static_url
 
 __all__ = [
     "E", "attrs", "money", "layout", "page_header", "button", "field",
-    "product_card", "product_grid", "empty_state", "pagination", "badge",
+    "product_card", "product_grid", "product_carousel", "photo_carousel",
+    "empty_state", "pagination", "badge",
     "admin_layout", "table", "error_page", "section_label", "icon",
     "collection_notice",
 ]
@@ -111,6 +112,8 @@ _ICONS: dict[str, str] = {
     "check": '<path d="M9.6 16.2 5.4 12l-1.4 1.4 5.6 5.6L20.4 8.2 19 6.8 9.6 16.2Z"/>',
     "minus": '<path d="M5 11h14v2H5z"/>',
     "plus": '<path d="M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6V5Z"/>',
+    "pause": '<path d="M7 5h3.5v14H7V5Zm6.5 0H17v14h-3.5V5Z"/>',
+    "play": '<path d="M8 5.2v13.6L18.8 12 8 5.2Z"/>',
     "instagram": '<path d="M12 2.2c3.2 0 3.6 0 4.9.1 3.3.1 4.8 1.7 4.9 4.9.1 1.3.1 1.6.1 4.8s0 3.6-.1 4.9c-.1 3.2-1.6 4.8-4.9 4.9-1.3.1-1.7.1-4.9.1s-3.6 0-4.9-.1c-3.3-.2-4.8-1.7-4.9-4.9-.1-1.3-.1-1.7-.1-4.9s0-3.5.1-4.8C2.3 4 3.8 2.4 7.1 2.3c1.3-.1 1.7-.1 4.9-.1Zm0 4.9a4.9 4.9 0 1 0 0 9.8 4.9 4.9 0 0 0 0-9.8Zm0 8a3.2 3.2 0 1 1 0-6.3 3.2 3.2 0 0 1 0 6.3Zm5.1-9.3a1.1 1.1 0 1 0 0 2.3 1.1 1.1 0 0 0 0-2.3Z"/>',
     "tiktok": '<path d="M16.5 2h-3v14a2.6 2.6 0 1 1-2.6-2.6c.3 0 .5 0 .8.1v-3a5.6 5.6 0 1 0 4.8 5.5V8.9a7 7 0 0 0 4 1.3V7.3a4 4 0 0 1-4-4Z"/>',
     "youtube": '<path d="M22 12s0-3.3-.4-4.9a2.6 2.6 0 0 0-1.8-1.8C18.2 4.9 12 4.9 12 4.9s-6.2 0-7.8.4a2.6 2.6 0 0 0-1.8 1.8C2 8.7 2 12 2 12s0 3.3.4 4.9a2.6 2.6 0 0 0 1.8 1.8c1.6.4 7.8.4 7.8.4s6.2 0 7.8-.4a2.6 2.6 0 0 0 1.8-1.8c.4-1.6.4-4.9.4-4.9ZM10 15.2V8.8l5.2 3.2-5.2 3.2Z"/>',
@@ -173,12 +176,6 @@ def shop_menu(active: str = "") -> str:
         for d in menu
     )
 
-    if catalog.sale_count():
-        triggers += (
-            f'<a class="nav__link nav__link--sale'
-            f'{" is-active" if active == "sale" else ""}" href="/shop?on_sale=1"'
-            f'{attrs(aria_current="page" if active == "sale" else None)}>Sale</a>'
-        )
     triggers += "".join(
         f'<a class="nav__link{" is-active" if active == slug else ""}"'
         f' href="{href}">{E(label)}</a>'
@@ -199,21 +196,11 @@ def shop_menu(active: str = "") -> str:
     </div>"""
         for d in menu
     )
-    sale_column = ""
-    if catalog.sale_count():
-        sale_column = f"""
-    <div class="megamenu__col megamenu__col--sale">
-      <a class="megamenu__heading" href="/shop?on_sale=1">Sale</a>
-      <p class="megamenu__note">{catalog.sale_count()} pieces reduced \u2014 last
-        of the run, end of a colourway, or simply the final few.</p>
-      <a class="megamenu__link" href="/shop?on_sale=1"><span>Shop all sale</span>
-        <span class="megamenu__count">{catalog.sale_count()}</span></a>
-    </div>"""
 
     return f"""
 <div class="nav__row">{triggers}</div>
 <div class="megamenu" id="shop-menu" data-megamenu>
-  <div class="megamenu__inner">{columns}{sale_column}</div>
+  <div class="megamenu__inner">{columns}</div>
 </div>
 """
 
@@ -299,7 +286,6 @@ def site_footer(request: Request) -> str:
         <a href="/shop?department=men">Men</a>
         <a href="/shop?department=women">Women</a>
         <a href="/shop?department=general">Everyone</a>
-        <a href="/shop?on_sale=1">Sale</a>
         <a href="/shop?sort=new">New arrivals</a>
       </div>
       <div>
@@ -522,8 +508,48 @@ def spam_trap(id_prefix: str = "") -> str:
     )
 
 
+def quick_add(request: Request | None, product: Mapping[str, Any]) -> str:
+    """A product preview's own Add to bag: pick a size, add without leaving.
+
+    Posts to /cart/add exactly like the product page: site.js adds it in
+    place and updates the bag count; without JavaScript the shopper lands on
+    the bag.  No size is preselected, so nobody gets a size they didn't pick
+    -- the browser asks for one first.  Needs the request for its CSRF token.
+    """
+    if request is None:
+        return ""
+    from . import catalog
+    variants = catalog.variants_for(product["id"])
+    title = str(product["title"])
+    if not any(v["available"] > 0 for v in variants):
+        return ('<div class="quick-add"><button class="btn btn--buy btn--small btn--full" '
+                'type="button" disabled>Sold out</button></div>')
+    if len(variants) == 1:
+        choice = f'<input type="hidden" name="variant_id" value="{variants[0]["id"]}">'
+    else:
+        options = "".join(
+            f"""<label class="size-option">
+          <input type="radio" name="variant_id" value="{v['id']}" required
+                 data-quick-size{' disabled' if v['available'] <= 0 else ''}>
+          <span class="size-option__label">{E(v['size'] or v['color'] or v['sku'])}{'<span class="visually-hidden"> (sold out)</span>' if v['available'] <= 0 else ''}</span>
+        </label>"""
+            for v in variants
+        )
+        choice = f"""<fieldset class="quick-add__sizes" style="--size-count:{len(variants)}">
+        <legend class="visually-hidden">Size for {E(title)}</legend>
+        {options}
+      </fieldset>"""
+    return f"""<form class="quick-add" method="post" action="/cart/add" data-add-to-cart>
+      {csrf_input(request)}
+      <input type="hidden" name="quantity" value="1">
+      {choice}
+      <button class="btn btn--buy btn--small btn--full" type="submit"
+              aria-label="Add {E(title)} to bag">Add to bag</button>
+    </form>"""
+
+
 def product_card(product: Mapping[str, Any], *, eager: bool = False,
-                 heading: str = "h3") -> str:
+                 heading: str = "h3", request: Request | None = None) -> str:
     price = money(product["price_cents"])
     compare = product["compare_cents"] if "compare_cents" in product.keys() else None
     was = f'<s class="price__was">{money(compare)}</s>' if compare else ""
@@ -549,19 +575,160 @@ def product_card(product: Mapping[str, Any], *, eager: bool = False,
     </span>
   </a>
   {f'<div class="card__flags">{"".join(flags)}</div>' if flags else ""}
+  {quick_add(request, product)}
 </article>
 """
 
 
+def product_carousel(products: Iterable[Mapping[str, Any]], *, label: str,
+                     key: str = "carousel", request: Request | None = None) -> str:
+    """One product photo at a time in one fixed frame, with name and price.
+
+    Products with real photography contribute every photo (front, back...),
+    the rest their main image, so a single product still has something to
+    cycle through.  Without JavaScript it is a swipeable scroll-snap strip;
+    site.js adds the autoplay, arrows, dots and a pause button.
+    """
+    slides: list[tuple[Mapping[str, Any], str, str]] = []
+    for product in products:
+        images = image_list(product) if has_photography(product) else image_list(product)[:1]
+        for index, src in enumerate(images):
+            view = (photo_view(src, index) or "front") if len(images) > 1 else ""
+            slides.append((product, src, view))
+    if not slides:
+        return ""
+    total = len(slides)
+    track_id = f"{key}-track"
+
+    def name(product: Mapping[str, Any], view: str) -> str:
+        return f"{product['title']}, {view} view" if view else str(product["title"])
+
+    items = []
+    for number, (product, src, view) in enumerate(slides, start=1):
+        compare = product["compare_cents"] if "compare_cents" in product.keys() else None
+        was = f'<s class="price__was">{money(compare)}</s>' if compare else ""
+        category = product["collection_title"] if "collection_title" in product.keys() else ""
+        items.append(f"""
+    <li class="carousel__slide" role="group" aria-roledescription="slide"
+        aria-label="{number} of {total}: {E(name(product, view))}" data-carousel-slide>
+      <div class="carousel__item">
+        <a class="carousel__media" href="/product/{E(product['slug'])}">
+          <img src="{E(src)}" alt="{E(name(product, view))}" width="1000" height="1250"
+               loading="{'eager' if number == 1 else 'lazy'}" decoding="async">
+        </a>
+        <div class="carousel__body">
+          {f'<span class="eyebrow">{E(category)}</span>' if category else ''}
+          <h3 class="carousel__name"><a href="/product/{E(product['slug'])}">{E(product['title'])}</a></h3>
+          <span class="carousel__meta">{E(product['subtitle'])}</span>
+          <span class="price carousel__price">{was}<span>{money(product['price_cents'])}</span></span>
+          {quick_add(request, product)}
+          <a class="carousel__cta" href="/product/{E(product['slug'])}">View product {icon("arrow", size=14)}</a>
+        </div>
+      </div>
+    </li>""")
+
+    controls = ""
+    if total > 1:
+        current = ' aria-current="true"'
+        dots = "".join(
+            f'<button class="carousel__dot" type="button" data-carousel-dot="{n}" '
+            f'aria-controls="{track_id}" aria-label="Show slide {n + 1} of {total}: '
+            f'{E(name(product, view))}"{current if n == 0 else ""}></button>'
+            for n, (product, _, view) in enumerate(slides)
+        )
+        controls = f"""
+  <div class="carousel__controls" data-carousel-controls hidden>
+    <button class="carousel__btn carousel__btn--prev" type="button" data-carousel-prev
+            aria-controls="{track_id}" aria-label="Previous slide">{icon("arrow", size=16)}</button>
+    <button class="carousel__btn" type="button" data-carousel-next
+            aria-controls="{track_id}" aria-label="Next slide">{icon("arrow", size=16)}</button>
+    <span class="carousel__status"><span data-carousel-current>1</span> / {total}</span>
+    <div class="carousel__dots">{dots}</div>
+    <button class="carousel__btn carousel__btn--pause" type="button" data-carousel-pause
+            aria-controls="{track_id}" aria-label="Pause slideshow">
+      <span class="carousel__when-playing">{icon("pause", size=16)}</span>
+      <span class="carousel__when-paused">{icon("play", size=16)}</span>
+    </button>
+  </div>"""
+
+    return f"""
+<div class="carousel" role="region" aria-roledescription="carousel"
+     aria-label="{E(label)}" data-carousel>
+  <ol class="carousel__track" id="{track_id}" data-carousel-track>{''.join(items)}
+  </ol>{controls}
+</div>
+"""
+
+
+def photo_carousel(photos: Sequence[tuple[str, str]], *, label: str,
+                   key: str = "photos") -> str:
+    """A product's photos, one at a time in one frame (the product page).
+
+    `photos` is (src, alt) pairs.  Shoppers swipe, or use the arrows on the
+    photo or the dots below; it never moves by itself.  One photo is just
+    the photo.  Without JavaScript it is a swipeable scroll-snap strip.
+    """
+    def figure(src: str, alt: str, first: bool) -> str:
+        priority = ' fetchpriority="high"' if first else ""
+        return (f'<figure class="pdp__figure"><img src="{E(src)}" alt="{E(alt)}" '
+                f'width="800" height="1000"{priority} decoding="async"></figure>')
+
+    total = len(photos)
+    if total == 0:
+        return ""
+    if total == 1:
+        return figure(*photos[0], first=True)
+    track_id = f"{key}-track"
+    slides = "".join(
+        f"""
+      <li class="carousel__slide" role="group" aria-roledescription="slide"
+          aria-label="{n} of {total}" data-carousel-slide>{figure(src, alt, n == 1)}</li>"""
+        for n, (src, alt) in enumerate(photos, start=1)
+    )
+    current = ' aria-current="true"'
+    dots = "".join(
+        f'<button class="carousel__dot" type="button" data-carousel-dot="{n}" '
+        f'aria-controls="{track_id}" aria-label="Show photo {n + 1} of {total}"'
+        f'{current if n == 0 else ""}></button>'
+        for n in range(total)
+    )
+    return f"""
+<div class="carousel carousel--photos" role="region" aria-roledescription="carousel"
+     aria-label="{E(label)}" data-carousel data-carousel-manual>
+  <div class="carousel__frame">
+    <ol class="carousel__track" id="{track_id}" data-carousel-track>{slides}
+    </ol>
+    <button class="carousel__btn carousel__arrow carousel__btn--prev" type="button"
+            data-carousel-prev data-carousel-ui hidden aria-controls="{track_id}"
+            aria-label="Previous photo">{icon("arrow", size=16)}</button>
+    <button class="carousel__btn carousel__arrow carousel__arrow--next" type="button"
+            data-carousel-next data-carousel-ui hidden aria-controls="{track_id}"
+            aria-label="Next photo">{icon("arrow", size=16)}</button>
+  </div>
+  <div class="carousel__controls carousel__controls--photos" data-carousel-controls hidden>
+    <span class="carousel__status"><span data-carousel-current>1</span> / {total}</span>
+    <div class="carousel__dots">{dots}</div>
+  </div>
+</div>
+"""
+
+
 def product_grid(products: Iterable[Mapping[str, Any]], *,
-                 columns: str = "", eager_first: int = 4) -> str:
+                 columns: str = "", eager_first: int = 4,
+                 request: Request | None = None, per_row: int = 0) -> str:
+    """Product cards; with `request`, each carries its own Add to bag.
+
+    `per_row` (homepage bands) sets the desktop column count, so three
+    products fill the row instead of leaving an empty fourth cell.
+    """
     cards = [
-        product_card(p, eager=(i < eager_first))
+        product_card(p, eager=(i < eager_first), request=request)
         for i, p in enumerate(products)
     ]
     if not cards:
         return ""
-    return f'<div class="grid {E(columns)}">{"".join(cards)}</div>'
+    style = f' style="--cols:{int(per_row)}"' if per_row else ""
+    return f'<div class="grid {E(columns)}"{style}>{"".join(cards)}</div>'
 
 
 def empty_state(title: str, message: str = "", action: str = "", *,
@@ -639,6 +806,7 @@ ADMIN_NAV = [
     ("/admin/inventory", "Inventory", ("staff", "admin")),
     ("/admin/customers", "Customers", ("staff", "admin")),
     ("/admin/discounts", "Discounts", ("staff", "admin")),
+    ("/admin/sales-tax", "Sales tax", ("admin",)),
     ("/admin/messages", "Messages", ("staff", "admin")),
     ("/admin/email", "Email log", ("staff", "admin")),
     ("/admin/activity", "Activity", ("staff", "admin")),

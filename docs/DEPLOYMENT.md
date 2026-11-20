@@ -65,14 +65,16 @@ MOG_INSTAGRAM=mog.lifestyle
 
 MOG_SHIPPING_CENTS=800
 MOG_FREE_SHIPPING_CENTS=15000
-MOG_TAX_BPS=0
+MOG_SALES_TAX=off
 ```
 
 `MOG_SECRET_KEY` signs session and cart cookies. **Rotating it signs everyone
 out.** The app refuses to start in production without it.
 
-`MOG_TAX_BPS` is basis points (e.g. `725` = 7.25%). It is `0` at launch — see
-*Open items* below.
+`MOG_SALES_TAX` is `off` (no tax added) or `stripe` (Stripe Tax calculates it
+from each customer's address). It stays `off` until the business holds an
+Idaho seller's permit and Stripe Tax is set up — see `docs/SALES_TAX.md`.
+(`MOG_TAX_BPS`, the old flat rate, is retired and ignored.)
 
 ---
 
@@ -262,9 +264,9 @@ input before launch:
 
 1. **Budget and launch date** were left blank on the form. They drive
    prioritisation of everything below.
-2. **Sales tax.** `MOG_TAX_BPS` is `0`. US sales tax is destination-based and
-   varies by state; if moglifestyle has nexus anywhere, this needs either a rate
-   table or Stripe Tax enabled.
+2. **Sales tax.** Built on Stripe Tax and switched off (`MOG_SALES_TAX=off`)
+   until the Idaho seller's permit and Stripe Tax setup are done — the steps
+   are in `docs/SALES_TAX.md`.
 3. **Shipping rates.** Flat $8, free over $150, is an assumption. Confirm against
    real carrier pricing.
 4. **Returns.** The policy pages promise thirty days and prepaid US labels.

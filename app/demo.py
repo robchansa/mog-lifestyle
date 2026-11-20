@@ -53,7 +53,7 @@ REFERRERS = [("", 44), ("l.instagram.com", 18), ("www.instagram.com", 9),
 DEVICES = [("mobile", 63), ("desktop", 30), ("tablet", 7)]
 BROWSE_PAGES = ["/", "/", "/", "/shop", "/shop", "/shop?department=men",
                 "/shop?department=women", "/shop?department=general",
-                "/shop?on_sale=1", "/about", "/faq", "/shipping", "/contact"]
+                "/shop?sort=new", "/about", "/faq", "/shipping", "/contact"]
 # Evening-heavy shopping, by store-local hour.
 HOUR_WEIGHTS = [1, 1, 1, 1, 1, 2, 3, 4, 5, 6, 6, 7, 8, 7, 6, 6, 7, 8, 10, 12,
                 13, 12, 8, 4]
@@ -272,7 +272,7 @@ def _order(rng: random.Random, popularity: list, first_product: Any,
     discount = subtotal // 10 if rng.random() < 0.12 else 0
     shipping = 0 if subtotal - discount >= config.free_shipping_threshold_cents \
         else config.shipping_flat_cents
-    tax = (subtotal - discount) * config.tax_rate_bps // 10000
+    tax = 0              # demo history predates sales tax collection
     city, region, postal = rng.choice(CITIES)
     paid = min(moment + timedelta(seconds=rng.randint(40, 240)), now)
     local_paid = paid.astimezone(config.zone).date()

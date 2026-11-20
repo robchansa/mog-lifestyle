@@ -133,21 +133,19 @@ class PricingTests(StoreTestCase):
             (0, 0, 0),
         )
 
-    def test_tax_is_applied_after_discount(self):
-        original = config.tax_rate_bps
-        config.tax_rate_bps = 1000          # 10%
-        try:
-            product = self.make_product(price_cents=10000, stock=5)
-            cart_id = cart_module.ensure_cart(None)
-            cart_module.add(cart_id, product["variant_id"], 1)
-            with db.tx():
-                db.insert("discounts", code="HALF", kind="percent", value=50)
-            cart_module.apply_discount(cart_id, "HALF")
-            totals = cart_module.load(cart_id).totals
-            self.assertEqual(totals.discount_cents, 5000)
-            self.assertEqual(totals.tax_cents, 500, "tax is 10% of the reduced 5000")
-        finally:
-            config.tax_rate_bps = original
+    def test_the_bag_never_guesses_sales_tax(self):
+        """Tax needs the full shipping address; Stripe Tax adds it at payment."""
+        product = self.make_product(price_cents=10000, stock=5)
+        cart_id = cart_module.ensure_cart(None)
+        cart_module.add(cart_id, product["variant_id"], 1)
+        with db.tx():
+            db.insert("discounts", code="HALF", kind="percent", value=50)
+        cart_module.apply_discount(cart_id, "HALF")
+        totals = cart_module.load(cart_id).totals
+        self.assertEqual(totals.discount_cents, 5000)
+        self.assertEqual(totals.tax_cents, 0)
+        self.assertEqual(totals.total_cents, 5000 + totals.shipping_cents)
+        self.assertFalse(hasattr(config, "tax_rate_bps"), "the flat rate is retired")
 
     def test_prices_are_never_floats(self):
         product = self.make_product(price_cents=3333, stock=3)

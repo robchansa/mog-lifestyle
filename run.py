@@ -85,6 +85,7 @@ def main(argv: list[str] | None = None) -> int:
 
     db.migrate()
     if args.migrate:
+        _launch_lineup()
         print(f"  database up to date: {config.database}")
         return 0
 
@@ -93,6 +94,8 @@ def main(argv: list[str] | None = None) -> int:
 
     if args.backup:
         return _backup(args.backup)
+
+    _launch_lineup()
 
     if args.seed or args.reset:
         try:
@@ -171,6 +174,20 @@ def _backup(directory: str, keep: int = 14) -> int:
         old.unlink()
     print(f"  backup written: {packed} ({packed.stat().st_size / 1024:.0f} KB)")
     return 0
+
+
+def _launch_lineup() -> None:
+    """The launch tees, applied once per database (see app/launch_lineup.py)."""
+    from app import launch_lineup
+    result = launch_lineup.apply()
+    if result and result["added"]:
+        print(f"  launch line-up: added {', '.join(result['added'])}; "
+              f"archived {len(result['archived'])} earlier product(s)")
+    if result and result["photos"]:
+        print(f"  launch line-up: photos added to {', '.join(result['photos'])}")
+    if result and result["removed"]:
+        print(f"  launch line-up: sizes now {', '.join(launch_lineup.SIZES)}; "
+              f"removed {', '.join(result['removed'])}")
 
 
 def _create_admin(email: str) -> int:

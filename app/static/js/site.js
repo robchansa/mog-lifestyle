@@ -210,6 +210,20 @@
     }).catch(function () { form.submit(); });
   });
 
+  /* --------------------------------------------- quick add: size prompt */
+  // Previews preselect no size; the browser's own "select one of these
+  // options" becomes plain shop language.
+  document.querySelectorAll("[data-quick-size]").forEach(function (input) {
+    input.addEventListener("invalid", function () {
+      input.setCustomValidity("Choose a size first.");
+    });
+    input.addEventListener("change", function () {
+      input.form.querySelectorAll("[data-quick-size]").forEach(function (other) {
+        other.setCustomValidity("");
+      });
+    });
+  });
+
   /* ------------------------------------------------- add-to-cart (async) */
   on(document, "submit", "[data-add-to-cart]", function (e, form) {
     if (!window.fetch) return;
@@ -250,15 +264,17 @@
     var priceEl = document.querySelector("[data-variant-price]");
     var noteEl = document.querySelector("[data-variant-note]");
     var submit = variantForm.querySelector("button[type=submit]");
+    var chosenEl = variantForm.querySelector("[data-size-chosen]");
     var sync = function () {
       var checked = variantForm.querySelector("input[name=variant_id]:checked");
       if (!checked) return;
+      if (chosenEl) chosenEl.textContent = checked.dataset.size || "";
       if (priceEl && checked.dataset.price) priceEl.textContent = checked.dataset.price;
       var stock = parseInt(checked.dataset.stock || "0", 10);
       if (noteEl) {
         noteEl.textContent = stock === 0
           ? "Sold out in this size."
-          : stock <= 6 ? ("Only " + stock + " left in this size.") : "In stock — ships in 1–2 business days.";
+          : stock <= 6 ? ("Only " + stock + " left in this size.") : "In stock.";
       }
       if (submit) {
         submit.disabled = stock === 0;
@@ -311,6 +327,122 @@
       setTimeout(function () { el.remove(); }, 320);
     }, 3200);
   }
+
+  /* -------------------------------------------------------- carousels */
+  /* The server renders a swipeable strip; this adds autoplay (every 5s),
+     arrows, dots, a pause button and arrow keys.  Autoplay holds while the
+     pointer or keyboard focus is on the carousel, while the tab is hidden,
+     and never starts for people who ask for reduced motion.  Carousels
+     marked data-carousel-manual (product photos) never move by themselves. */
+  document.querySelectorAll("[data-carousel]").forEach(function (root) {
+    var track = root.querySelector("[data-carousel-track]");
+    var controls = root.querySelector("[data-carousel-controls]");
+    var slides = Array.prototype.slice.call(root.querySelectorAll("[data-carousel-slide]"));
+    if (!track || !controls || slides.length < 2) return;
+    var dots = Array.prototype.slice.call(root.querySelectorAll("[data-carousel-dot]"));
+    var counter = root.querySelector("[data-carousel-current]");
+    var pauseBtn = root.querySelector("[data-carousel-pause]");
+    var manual = root.hasAttribute("data-carousel-manual");
+    var INTERVAL = 5000;
+    var index = 0;
+    var timer = null;
+    var userPaused = manual || reduceMotion;
+    var hovering = false;
+    var focused = false;
+
+    controls.hidden = false;
+    root.querySelectorAll("[data-carousel-ui]").forEach(function (el) { el.hidden = false; });
+
+    var sync = function () {
+      slides.forEach(function (slide, n) {
+        var current = n === index;
+        slide.classList.toggle("is-current", current);
+        // Only the slide in the frame can take focus or be read out.
+        slide.inert = !current;
+        if (current) slide.removeAttribute("aria-hidden");
+        else slide.setAttribute("aria-hidden", "true");
+      });
+      dots.forEach(function (dot, n) {
+        if (n === index) dot.setAttribute("aria-current", "true");
+        else dot.removeAttribute("aria-current");
+      });
+      if (counter) counter.textContent = String(index + 1);
+    };
+
+    var playing = function () {
+      return !userPaused && !hovering && !focused && !document.hidden;
+    };
+
+    var schedule = function () {
+      clearTimeout(timer);
+      var auto = playing();
+      // Announce slide changes only when the shopper is driving.
+      track.setAttribute("aria-live", auto ? "off" : "polite");
+      if (auto) timer = setTimeout(function () { show(index + 1, true); schedule(); }, INTERVAL);
+    };
+
+    // Distance from one slide to the next, gap included.
+    var step = function () {
+      return (slides[1].offsetLeft - slides[0].offsetLeft) || track.clientWidth || 1;
+    };
+
+    var show = function (n, smooth) {
+      index = (n + slides.length) % slides.length;
+      track.scrollTo({ left: index * step(),
+                       behavior: smooth && !reduceMotion ? "smooth" : "auto" });
+      sync();
+    };
+
+    var go = function (n) { show(n, true); schedule(); };
+
+    root.querySelector("[data-carousel-prev]").addEventListener("click", function () { go(index - 1); });
+    root.querySelector("[data-carousel-next]").addEventListener("click", function () { go(index + 1); });
+    dots.forEach(function (dot) {
+      dot.addEventListener("click", function () { go(parseInt(dot.dataset.carouselDot, 10)); });
+    });
+
+    var setPaused = function (paused) {
+      userPaused = manual || paused;
+      root.classList.toggle("is-paused", userPaused);
+      if (pauseBtn) {
+        pauseBtn.setAttribute("aria-label", userPaused ? "Play slideshow" : "Pause slideshow");
+      }
+      schedule();
+    };
+    if (pauseBtn) pauseBtn.addEventListener("click", function () { setPaused(!userPaused); });
+
+    root.addEventListener("keydown", function (e) {
+      // Arrow keys move between sizes inside an Add to bag form; leave them be.
+      if (e.target.closest && e.target.closest("input, select, textarea")) return;
+      if (e.key === "ArrowLeft") { e.preventDefault(); go(index - 1); }
+      if (e.key === "ArrowRight") { e.preventDefault(); go(index + 1); }
+    });
+    root.addEventListener("mouseenter", function () { hovering = true; schedule(); });
+    root.addEventListener("mouseleave", function () { hovering = false; schedule(); });
+    root.addEventListener("focusin", function () { focused = true; schedule(); });
+    root.addEventListener("focusout", function (e) {
+      focused = root.contains(e.relatedTarget);
+      schedule();
+    });
+    document.addEventListener("visibilitychange", schedule);
+
+    // A swipe moves the strip directly; follow it.
+    var settling = null;
+    var settle = function () {
+      clearTimeout(settling);
+      var n = Math.round(track.scrollLeft / step());
+      if (n !== index && n >= 0 && n < slides.length) { index = n; sync(); schedule(); }
+    };
+    track.addEventListener("scroll", function () {
+      clearTimeout(settling);
+      settling = setTimeout(settle, 120);
+    }, { passive: true });
+    track.addEventListener("scrollend", settle);
+    window.addEventListener("resize", function () { show(index, false); }, { passive: true });
+
+    setPaused(userPaused);
+    sync();
+  });
 
   window.MOG = { toast: toast, updateCartCount: updateCartCount };
 })();

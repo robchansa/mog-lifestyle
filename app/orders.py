@@ -280,14 +280,24 @@ def expire_stale(minutes: int = RESERVATION_MINUTES) -> int:
 # ------------------------------------------------------------- line items
 
 def to_stripe_line_items(order_id: int) -> list[dict[str, Any]]:
+    """Lines for Stripe Checkout, each with its product's tax code (clothing
+    unless the admin set otherwise); used only when sales tax is on."""
+    rows = db.query(
+        "SELECT oi.*, COALESCE(p.tax_code, ?) AS tax_code FROM order_items oi "
+        "LEFT JOIN variants v ON v.id = oi.variant_id "
+        "LEFT JOIN products p ON p.id = v.product_id "
+        "WHERE oi.order_id = ? ORDER BY oi.id",
+        ("txcd_30011000", order_id),
+    )
     return [
         {
             "quantity": item["quantity"],
             "unit_cents": item["unit_cents"],
             "name": item["title"],
             "description": item["variant_label"] or None,
+            "tax_code": item["tax_code"] or "txcd_30011000",
         }
-        for item in items_for(order_id)
+        for item in rows
     ]
 
 

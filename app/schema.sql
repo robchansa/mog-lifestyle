@@ -33,6 +33,7 @@ CREATE TABLE IF NOT EXISTS products (
                    CHECK (status IN ('active', 'draft', 'archived')),
     featured       INTEGER NOT NULL DEFAULT 0,
     position       INTEGER NOT NULL DEFAULT 0,
+    tax_code       TEXT NOT NULL DEFAULT 'txcd_30011000',   -- Stripe Tax product code
     created_at     TEXT NOT NULL DEFAULT (datetime('now')),
     updated_at     TEXT NOT NULL DEFAULT (datetime('now'))
 );
@@ -84,6 +85,11 @@ CREATE TABLE IF NOT EXISTS users (
     marketing_opt_in  INTEGER NOT NULL DEFAULT 0,
     failed_logins     INTEGER NOT NULL DEFAULT 0,
     locked_until      TEXT,
+    -- Sales tax exemption on file (docs/SALES_TAX.md): certificate number,
+    -- issuing state, and expiry (YYYY-MM-DD; NULL = no expiry).
+    tax_exempt_certificate TEXT NOT NULL DEFAULT '',
+    tax_exempt_state       TEXT NOT NULL DEFAULT '',
+    tax_exempt_until       TEXT,
     created_at        TEXT NOT NULL DEFAULT (datetime('now'))
 );
 
@@ -158,6 +164,9 @@ CREATE TABLE IF NOT EXISTS orders (
     discount_cents      INTEGER NOT NULL DEFAULT 0,
     shipping_cents      INTEGER NOT NULL DEFAULT 0,
     tax_cents           INTEGER NOT NULL DEFAULT 0,
+    -- '' (before sales tax existed), not_collected, pending, calculated, review
+    tax_status          TEXT NOT NULL DEFAULT '',
+    tax_detail          TEXT NOT NULL DEFAULT '',   -- JSON jurisdiction breakdown
     total_cents         INTEGER NOT NULL DEFAULT 0,
     discount_code       TEXT NOT NULL DEFAULT '',
     ship_name           TEXT NOT NULL DEFAULT '',

@@ -172,7 +172,16 @@ class RequirementsTests(StoreTestCase):
         self.assertEqual(self.fields["s7_colors"]["value"], "black & white")
         css = (ROOT / "app" / "static" / "css" / "site.css").read_text()
         import re
-        colours = set(re.findall(r"#[0-9a-fA-F]{6}", css))
+        # The one agreed exception (Rob, 2026-11-18): purchase buttons are
+        # yellow.  Those colours live only in the --buy tokens, and only the
+        # .btn--buy rules may use them.
+        accents = set(re.findall(r"--buy[\w-]*:\s*(#[0-9a-fA-F]{6})", css))
+        self.assertTrue(accents, "purchase buttons should have their own tokens")
+        for selector, body in re.findall(r"([^{}]+)\{([^{}]*)\}", css):
+            if "var(--buy" in body:
+                self.assertIn(".btn--buy", selector,
+                              f"{selector.strip()} uses the purchase-button colour")
+        colours = set(re.findall(r"#[0-9a-fA-F]{6}", css)) - accents
         for colour in colours:
             r, g, b = (int(colour[i:i + 2], 16) for i in (1, 3, 5))
             spread = max(r, g, b) - min(r, g, b)

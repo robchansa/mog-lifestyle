@@ -234,19 +234,23 @@ class PublicPageTests(LiveServerTestCase):
         self.assertIn("Cropped Tee", body)
         self.assertIn("Crop Tops", body)
 
-    def test_the_sale_link_shows_only_reduced_products(self):
+    def test_the_retired_sale_page_redirects_to_the_shop(self):
         client = self.client()
+        client.get("/shop?on_sale=1", follow=False)
+        self.assertEqual(client.last_status, 302)
+        self.assertEqual(client.last_headers["Location"], "/shop")
+        client.get("/shop?on_sale=1&department=men", follow=False)
+        self.assertEqual(client.last_headers["Location"], "/shop?department=men")
         body = client.get("/shop?on_sale=1")
         self.assertEqual(client.last_status, 200)
-        results = body.split('class="grid')[1]
-        self.assertEqual(results.count('class="card"'), results.count("price__was"),
-                         "every result on the sale page must be reduced")
+        self.assertNotIn("on_sale=1", body)
 
-    def test_homepage_anchors_exist_for_the_three_sections(self):
+    def test_homepage_anchors_exist_for_the_department_sections(self):
         client = self.client()
         home = client.get("/")
-        for anchor in ("men", "women", "sale"):
+        for anchor in ("men", "women"):
             self.assertIn(f'id="{anchor}"', home)
+        self.assertNotIn('id="sale"', home)
 
     def test_media_urls_in_markup_are_version_stamped(self):
         from app.art import ART_VERSION

@@ -371,6 +371,35 @@ def image_list(product: Any) -> list[str]:
     return [art.media_url(seed), art.media_url(alternate)]
 
 
+def photo_view(src: str, index: int = 0) -> str:
+    """Which view a photo shows, for its alt text: "front", "back", "detail".
+
+    Read from the file name (gym-tee-front.jpg), so photos can be listed in
+    any order; otherwise by position (second is the back, third a detail),
+    and "" for the first.
+    """
+    name = src.rsplit("/", 1)[-1].lower()
+    for view in ("front", "back", "detail"):
+        if re.search(rf"(^|[-_.]){view}([-_.]|$)", name):
+            return view
+    return ("", "back", "detail")[min(index, 2)]
+
+
+def thumbnail(slug: str, art_seed: str = "") -> str:
+    """The picture for a bag, order or order-history line.
+
+    Lines keep only the product's slug and art seed, so look the product up:
+    its first photo when it has one, else its generated still.  (Building the
+    still from the line's seed alone broke for photographed products with no
+    seed: "/media/.svg", a 404.)
+    """
+    from . import art
+    row = db.one("SELECT images, art_seed FROM products WHERE slug = ?", (slug,)) if slug else None
+    if row is not None:
+        return image_list(row)[0]
+    return art.media_url(art_seed or "tee-0")
+
+
 def primary_image(product: Any) -> str:
     return image_list(product)[0]
 
@@ -468,6 +497,27 @@ def update_product(product_id: int, **fields: Any) -> None:
     fields["updated_at"] = _now()
     with db.tx():
         db.update("products", "id = ?", (product_id,), **fields)
+
+
+def has_products() -> bool:
+    """Whether the storefront lists anything at all."""
+    return bool(db.scalar(
+        "SELECT 1 FROM products WHERE status = 'active' LIMIT 1", (), 0))
+
+
+def archive_all_products() -> list[str]:
+    """Take every listed product off the storefront; returns their slugs.
+
+    Archived, not deleted: past orders keep their product, and any product
+    can be listed again from its admin page by setting it back to Active.
+    """
+    with db.tx():
+        slugs = [r["slug"] for r in db.query(
+            "SELECT slug FROM products WHERE status = 'active' ORDER BY id")]
+        db.execute(
+            "UPDATE products SET status = 'archived', updated_at = ? "
+            "WHERE status = 'active'", (_now(),))
+    return slugs
 
 
 def upsert_variants(product_id: int, rows: Iterable[dict]) -> None:

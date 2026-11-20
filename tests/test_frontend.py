@@ -206,7 +206,7 @@ class MarkupTests(StoreTestCase):
         route, params = create_app().match("GET", "/")
         markup = route.handler(request, **params).body.decode()
 
-        hero = markup[markup.index('class="hero"'):markup.index('class="marquee"')]
+        hero = markup[markup.index('class="hero"'):markup.index('class="page-body"')]
         images = re.findall(r"<img[^>]*>", hero)
         self.assertTrue(images)
         for tag in images:

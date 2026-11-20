@@ -25,7 +25,7 @@ os.environ.setdefault("MOG_MIN_FORM_SECONDS", "0")
 os.environ.setdefault("MOG_BASE_URL", "http://testserver")
 os.environ.setdefault("MOG_SHIPPING_CENTS", "800")
 os.environ.setdefault("MOG_FREE_SHIPPING_CENTS", "15000")
-os.environ.setdefault("MOG_TAX_BPS", "0")
+os.environ.setdefault("MOG_SALES_TAX", "off")
 # Explicitly empty: payments run in demo mode, email in console mode.
 os.environ.setdefault("STRIPE_SECRET_KEY", "")
 os.environ.setdefault("SMTP_HOST", "")

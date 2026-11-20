@@ -90,9 +90,6 @@ class Config:
     store_email: str = field(
         default_factory=lambda: os.environ.get("MOG_STORE_EMAIL", "info@moglifestyle.fit")
     )
-    store_phone: str = field(
-        default_factory=lambda: os.environ.get("MOG_STORE_PHONE", "+1 (208) 206-6706")
-    )
     store_address: str = field(
         default_factory=lambda: os.environ.get(
             "MOG_BUSINESS_ADDRESS", "[Business address to be configured before launch]"
@@ -105,9 +102,18 @@ class Config:
     free_shipping_threshold_cents: int = field(
         default_factory=lambda: _int("MOG_FREE_SHIPPING_CENTS", 15000)
     )
-    tax_rate_bps: int = field(default_factory=lambda: _int("MOG_TAX_BPS", 0))
+    # Sales tax (docs/SALES_TAX.md).  "off": no tax is added -- Rob's choice
+    # (2026-11-20) until MOG Lifestyle holds an Idaho seller's permit and Stripe
+    # Tax is set up.  "stripe": Stripe Tax calculates it from the customer's
+    # full shipping address; if it can't, checkout stops instead of charging
+    # zero.  Any other value is a misconfiguration and also stops checkout.
+    # (MOG_TAX_BPS, the old flat rate, is retired: one rate can't follow
+    # county, city and district taxes.)
+    sales_tax: str = field(
+        default_factory=lambda: os.environ.get("MOG_SALES_TAX", "off").strip().lower()
+    )
     # Reports group sales into the store's own days, not UTC ones.  The default
-    # follows the store phone number's 208 area code (Idaho, Mountain Time).
+    # is the store's home time zone (Idaho, Mountain Time).
     timezone: str = field(
         default_factory=lambda: os.environ.get("MOG_TIMEZONE", "America/Boise")
     )

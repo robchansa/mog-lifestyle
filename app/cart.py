@@ -249,10 +249,12 @@ def compute(cart: Cart, discount_row: sqlite3.Row | None) -> Totals:
         totals.discount_label = discounts.describe(discount_row)
 
     taxable = max(0, subtotal - discount_cents)
-    tax = taxable * config.tax_rate_bps // 10_000
 
+    # Sales tax depends on the full shipping address, which the bag doesn't
+    # have: Stripe Tax adds it at payment (app/sales_tax.py).  The bag never
+    # estimates it -- a guessed rate is exactly what it must not show.
     totals.discount_cents = discount_cents
     totals.shipping_cents = shipping
-    totals.tax_cents = tax
-    totals.total_cents = max(0, taxable + shipping + tax)
+    totals.tax_cents = 0
+    totals.total_cents = max(0, taxable + shipping)
     return totals

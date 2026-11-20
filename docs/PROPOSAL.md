@@ -163,7 +163,7 @@ Roughly in the order we would recommend, once the store is live and selling:
    exist; this is a scheduled query on top of them.
 3. **Customer reviews** — social proof sells apparel.
 4. **Restock notifications** — you sell out of sizes; capture that demand.
-5. **Wholesale or bundle pricing**, if that becomes a channel.
+5. **Bundle pricing** — multi-piece offers.
 6. **International shipping** — deliberately out of scope for a US-only launch,
    and the point at which GDPR obligations begin.
 

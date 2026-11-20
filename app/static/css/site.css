@@ -20,6 +20,11 @@
   --inverse-paper: #0b0b0c;
   --focus:      #0b0b0c;
   --sale:       #0b0b0c;
+  /* The one colour in the system: purchase buttons only.  Near-black text on
+     this yellow is about 14:1, so it reads in light and dark mode alike. */
+  --buy:        #ffd60a;
+  --buy-hover:  #f0c400;
+  --buy-ink:    #0b0b0c;
 
   --font-display: "Didot", "Bodoni 72", "Hoefler Text", "Playfair Display",
                   "Times New Roman", Times, serif;
@@ -257,7 +262,6 @@ hr { border: 0; border-top: 1px solid var(--hairline); margin: 0; }
   transition: transform var(--speed) var(--ease);
 }
 .nav__link:hover::after, .nav__link.is-active::after { transform: scaleX(1); }
-.nav__link--sale { font-weight: 600; }
 .nav__chevron {
   display: inline-block; width: .3em; height: .3em; margin-left: .45em;
   border-right: 1px solid currentColor; border-bottom: 1px solid currentColor;
@@ -310,11 +314,6 @@ hr { border: 0; border-top: 1px solid var(--hairline); margin: 0; }
   font-size: var(--step--1); color: var(--faint);
   font-variant-numeric: tabular-nums;
 }
-.megamenu__note {
-  font-size: var(--step--1); color: var(--muted) !important; margin: 0 0 .7rem;
-  max-width: 24ch;
-}
-.megamenu__col--sale .megamenu__heading { border-bottom-color: var(--ink); }
 
 .site-header__actions {
   display: flex; align-items: center; gap: .35rem; justify-self: end;
@@ -457,6 +456,20 @@ hr { border: 0; border-top: 1px solid var(--hairline); margin: 0; }
 .btn--full { width: 100%; }
 .btn[disabled], .btn[aria-disabled="true"] {
   opacity: .38; pointer-events: none;
+}
+/* Add to bag, Checkout, Continue to payment. */
+.btn--buy {
+  --btn-bg: var(--buy); --btn-fg: var(--buy-ink); --btn-border: var(--buy);
+  font-weight: 600;
+}
+.btn--buy:hover, .btn--buy:focus-visible {
+  --btn-bg: var(--buy-hover); --btn-fg: var(--buy-ink); --btn-border: var(--buy-hover);
+}
+.btn--buy:focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; }
+/* "Sold out" is not a purchase: grey it out rather than fade the yellow. */
+.btn--buy[disabled], .btn--buy[aria-disabled="true"] {
+  --btn-bg: var(--raised); --btn-fg: var(--muted); --btn-border: var(--hairline);
+  opacity: 1;
 }
 .btn.is-busy { opacity: .6; pointer-events: none; }
 
@@ -652,12 +665,16 @@ hr { border: 0; border-top: 1px solid var(--hairline); margin: 0; }
 /* ------------------------------------------------------- department bands */
 .band { padding-block: var(--rhythm); border-top: 1px solid var(--hairline); }
 .band:first-child { border-top: 0; }
-/* Each band shows exactly four products, so the column count is fixed rather
-   than auto-filled -- an auto-fill grid left a dangling card and two empty
-   cells at most desktop widths. */
-.band .grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+/* A band shows up to four products.  Columns are fixed rather than
+   auto-filled (auto-fill left a dangling card and empty cells), and on
+   desktop they follow the product count (--cols, set by the page), so three
+   products fill the row evenly.  One gap both ways, on every screen. */
+.band .grid {
+  gap: clamp(1rem, 2.4vw, 2rem);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
 @media (min-width: 900px) {
-  .band .grid { grid-template-columns: repeat(4, minmax(0, 1fr)); }
+  .band .grid { grid-template-columns: repeat(var(--cols, 4), minmax(0, 1fr)); }
 }
 .band:first-of-type { border-top: 0; }
 .band__head {
@@ -669,24 +686,6 @@ hr { border: 0; border-top: 1px solid var(--hairline); margin: 0; }
 .band__categories {
   display: flex; flex-wrap: wrap; gap: .5rem;
   margin-top: 1.2rem;
-}
-.band--sale { background: var(--ink); color: var(--paper); }
-.band--sale .eyebrow,
-.band--sale .lede,
-.band--sale .card__meta { color: color-mix(in srgb, var(--paper) 64%, transparent); }
-.band--sale .card__media { background: color-mix(in srgb, var(--paper) 12%, transparent); }
-.band--sale .chip { border-color: color-mix(in srgb, var(--paper) 34%, transparent);
-  color: color-mix(in srgb, var(--paper) 78%, transparent); }
-.band--sale .chip:hover { border-color: var(--paper); color: var(--paper); }
-.band--sale .btn { --btn-bg: var(--paper); --btn-fg: var(--ink); --btn-border: var(--paper); }
-.band--sale .btn:hover { --btn-bg: transparent; --btn-fg: var(--paper); }
-.band--sale .badge--sale { background: var(--paper); color: var(--ink); border-color: var(--paper); }
-.band--sale .price__was { color: color-mix(in srgb, var(--paper) 48%, transparent); }
-/* Bleeds past the shell gutter so the inverted block runs edge to edge. */
-.band--sale {
-  margin-inline: calc(var(--gutter) * -1);
-  padding-inline: var(--gutter);
-  border-top: 0;
 }
 .hero__body .eyebrow { color: rgba(244,242,239,.66); }
 .hero__title { font-size: var(--step-5); }
@@ -708,8 +707,10 @@ hr { border: 0; border-top: 1px solid var(--hairline); margin: 0; }
 .grid--2 { grid-template-columns: repeat(auto-fill, minmax(min(24rem, 100%), 1fr)); }
 .grid--3 { grid-template-columns: repeat(auto-fill, minmax(min(20rem, 100%), 1fr)); }
 
-.card { position: relative; }
+/* A column, so each card's Add to bag sits on the same line across a row. */
+.card { position: relative; display: flex; flex-direction: column; }
 .card__link { display: grid; gap: .9rem; }
+.card .quick-add { margin-top: auto; padding-top: .9rem; }
 .card__media {
   display: block; overflow: hidden; background: var(--raised);
   aspect-ratio: 4 / 5;
@@ -733,6 +734,122 @@ hr { border: 0; border-top: 1px solid var(--hairline); margin: 0; }
 .card__flags {
   position: absolute; top: .75rem; left: .75rem;
   display: flex; flex-direction: column; gap: .4rem; align-items: flex-start;
+}
+
+/* ---------------------------------------------------------- carousel */
+/* One product photo at a time, always in the same frame.  The track is a
+   scroll-snap strip, so it swipes on a phone and still works with no
+   JavaScript; site.js adds autoplay, arrows, dots and pause. */
+.carousel { container-type: inline-size; }
+/* The 1px gap: frame widths are often fractional on phones, so a snapped
+   slide can sit a fraction of a pixel off -- the gap, not a sliver of the
+   neighbouring photo, is what shows at the edge. */
+.carousel__track {
+  display: flex; gap: 1px; margin: 0; padding: 0; list-style: none;
+  overflow-x: auto; scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain; scrollbar-width: none;
+}
+.carousel__track::-webkit-scrollbar { display: none; }
+.carousel__slide {
+  flex: 0 0 100%; min-width: 0;
+  scroll-snap-align: start; scroll-snap-stop: always;
+}
+.carousel__item { display: grid; gap: 1.3rem; align-items: center; }
+.carousel__media {
+  display: block; overflow: hidden; background: var(--raised);
+  aspect-ratio: 4 / 5;
+}
+.carousel__media img {
+  width: 100%; height: 100%; object-fit: cover;
+  transition: transform 700ms var(--ease);
+}
+.carousel__media:hover img { transform: scale(1.025); }
+.carousel__name a { color: inherit; }
+.carousel__body .quick-add { width: 100%; max-width: 22rem; margin-top: .6rem; }
+.carousel__body { display: grid; gap: .55rem; justify-items: start; }
+.carousel__name {
+  font-family: var(--font-display); font-weight: 400;
+  font-size: var(--step-3); line-height: 1.05; letter-spacing: -.01em;
+}
+.carousel__meta {
+  font-size: var(--step--1); color: var(--muted);
+  text-transform: uppercase; letter-spacing: .12em;
+}
+.carousel__price { font-size: var(--step-1); }
+.carousel__cta {
+  display: inline-flex; align-items: center; gap: .5rem; margin-top: .9rem;
+  padding-bottom: .25rem; border-bottom: 1px solid currentColor;
+  font-size: var(--step--1); text-transform: uppercase;
+  letter-spacing: var(--tracking-label);
+  transition: gap var(--speed) var(--ease);
+}
+.carousel__cta:hover { gap: .8rem; }
+/* Wide enough: photo on the left, name and price beside it.  Capped so the
+   4:5 photo never runs taller than a laptop screen. */
+@container (min-width: 40rem) {
+  .carousel__item {
+    grid-template-columns: minmax(0, 34rem) minmax(0, 1fr);
+    gap: clamp(1.5rem, 6cqi, 5rem);
+  }
+}
+
+.carousel__controls {
+  display: flex; flex-wrap: wrap; align-items: center; gap: .6rem;
+  margin-top: 1.4rem;
+}
+.carousel__controls[hidden] { display: none; }
+.carousel__btn {
+  display: inline-grid; place-items: center;
+  width: 2.75rem; height: 2.75rem; padding: 0;
+  border: 1px solid var(--hairline); border-radius: 50%;
+  background: transparent; color: var(--ink); cursor: pointer;
+  transition: border-color var(--speed) var(--ease);
+}
+.carousel__btn:hover { border-color: var(--ink); }
+.carousel__btn--prev .icon { transform: rotate(180deg); }
+.carousel__btn--pause { margin-left: auto; }
+.carousel__when-paused,
+.carousel.is-paused .carousel__when-playing { display: none; }
+.carousel.is-paused .carousel__when-paused { display: inline-grid; }
+.carousel__status {
+  min-width: 4ch; margin-inline: .4rem;
+  font-size: var(--step--1); color: var(--muted);
+  font-variant-numeric: tabular-nums; letter-spacing: .08em;
+}
+.carousel__dots { display: flex; }
+/* A 44px-tall target around a hairline marker. */
+.carousel__dot {
+  position: relative; width: 2.2rem; height: 2.75rem; padding: 0;
+  border: 0; background: transparent; cursor: pointer;
+}
+.carousel__dot::before {
+  content: ""; position: absolute; left: .3rem; right: .3rem; top: 50%;
+  height: 2px; background: var(--hairline);
+  transition: background var(--speed) var(--ease);
+}
+.carousel__dot:hover::before { background: var(--muted); }
+.carousel__dot[aria-current="true"]::before { background: var(--ink); }
+/* Product photos: arrows sit on the photo; counter and dots below it. */
+.carousel__frame { position: relative; }
+.carousel__arrow {
+  position: absolute; top: 50%; transform: translateY(-50%);
+  background: color-mix(in srgb, var(--paper) 88%, transparent);
+  border-color: transparent;
+}
+.carousel__arrow:hover { background: var(--paper); border-color: var(--ink); }
+.carousel__arrow.carousel__btn--prev { left: .75rem; }
+.carousel__arrow--next { right: .75rem; }
+.carousel__arrow[hidden] { display: none; }
+.carousel__controls--photos { justify-content: center; margin-top: .9rem; }
+.carousel__controls--photos .carousel__status { order: 2; margin-inline: .2rem 0; }
+@media (prefers-reduced-motion: reduce) {
+  .carousel__track { scroll-behavior: auto; }
+  .carousel__media img, .carousel__cta { transition: none; }
+}
+.shop__feature {
+  padding-bottom: clamp(1.6rem, 3vw, 2.6rem);
+  margin-bottom: clamp(1.6rem, 3vw, 2.6rem);
+  border-bottom: 1px solid var(--hairline);
 }
 
 /* ------------------------------------------------------- page header */
@@ -812,27 +929,60 @@ hr { border: 0; border-top: 1px solid var(--hairline); margin: 0; }
 }
 .pdp__desc { color: var(--muted); max-width: 44ch; }
 .pdp form { margin-top: 2rem; }
-.swatches { display: flex; flex-wrap: wrap; gap: .5rem; margin: .7rem 0 1.6rem; }
-.swatch { position: relative; }
-.swatch input {
-  position: absolute; opacity: 0; width: 100%; height: 100%;
-  margin: 0; cursor: pointer;
+/* Size picker: equal-width buttons in one row; the chosen size is filled
+   (ink on paper, so it inverts in dark mode) and named in the legend.  Its
+   own class names: the charts' legend `.swatch` used to shrink these. */
+.size-picker { border: 0; padding: 0; margin: 0 0 1.6rem; min-width: 0; }
+.size-picker__legend {
+  display: flex; align-items: baseline; gap: .6rem;
+  padding: 0; margin-bottom: .8rem;
+  font-size: var(--step--1); text-transform: uppercase;
+  letter-spacing: var(--tracking-label); color: var(--muted);
 }
-.swatch span {
-  display: grid; place-items: center; min-width: 3.4rem; padding: .7rem .6rem;
-  border: 1px solid var(--hairline); font-size: var(--step--1);
-  text-transform: uppercase; letter-spacing: .1em;
-  transition: border-color var(--speed) var(--ease);
+.size-picker__chosen { color: var(--ink); font-weight: 600; }
+.size-picker__options {
+  display: grid; gap: .5rem; max-width: 26rem;
+  grid-template-columns: repeat(var(--size-count, 4), minmax(0, 1fr));
 }
-.swatch input:checked + span { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
-.swatch input:focus-visible + span { outline: 2px solid var(--focus); outline-offset: 2px; }
-.swatch input:disabled + span {
-  color: var(--faint); border-style: dashed;
-  background: repeating-linear-gradient(-45deg, transparent 0 5px,
-    var(--hairline) 5px 6px);
-  cursor: not-allowed;
+.size-option { position: relative; display: block; min-width: 0; }
+.size-option input {
+  position: absolute; inset: 0; width: 100%; height: 100%;
+  margin: 0; opacity: 0; cursor: pointer;
+}
+.size-option__label {
+  display: grid; place-items: center; height: 3rem;
+  border: 1px solid var(--hairline); background: var(--surface); color: var(--ink);
+  font-size: var(--step-0); font-weight: 500; letter-spacing: .06em;
+  font-variant-numeric: tabular-nums;
+  transition: border-color var(--speed) var(--ease),
+              background-color var(--speed) var(--ease), color var(--speed) var(--ease);
+}
+.size-option input:hover + .size-option__label { border-color: var(--ink); }
+.size-option input:checked + .size-option__label {
+  background: var(--ink); border-color: var(--ink); color: var(--paper);
+}
+.size-option input:focus-visible + .size-option__label {
+  outline: 2px solid var(--focus); outline-offset: 2px;
+}
+.size-option input:disabled { cursor: not-allowed; }
+.size-option input:disabled + .size-option__label {
+  background: transparent; border-style: dashed; color: var(--faint);
+  text-decoration: line-through;
 }
 .stock-note { font-size: var(--step--1); color: var(--muted); margin-top: 1rem; }
+/* Sales tax: the "added at payment" note and per-jurisdiction lines. */
+.summary__note { font-size: var(--step--1); color: var(--muted); margin-top: .6rem; }
+.summary__row--sub { font-size: var(--step--1); padding-left: .8rem; }
+/* Quick add on product previews: the size picker, smaller, then the button. */
+.quick-add { display: grid; gap: .5rem; }
+.quick-add__sizes {
+  display: grid; gap: .35rem; border: 0; padding: 0; margin: 0; min-width: 0;
+  grid-template-columns: repeat(var(--size-count, 4), minmax(0, 1fr));
+}
+.quick-add .size-option__label {
+  height: 2.25rem; font-size: var(--step--1); letter-spacing: .04em;
+}
+.quick-add .btn { padding-inline: .5rem; }
 .accordion { border-top: 1px solid var(--hairline); margin-top: 2.5rem; }
 .accordion details { border-bottom: 1px solid var(--hairline); }
 .accordion summary {
@@ -976,19 +1126,6 @@ hr { border: 0; border-top: 1px solid var(--hairline); margin: 0; }
 .pagination__status { color: var(--muted); letter-spacing: .06em; }
 
 /* ------------------------------------------------------------- misc */
-.marquee {
-  border-block: 1px solid var(--hairline);
-  padding: .9rem 0; overflow: hidden;
-}
-.marquee__track {
-  display: flex; gap: 3.5rem; width: max-content;
-  animation: marquee 34s linear infinite;
-  font-size: var(--step--1); text-transform: uppercase;
-  letter-spacing: var(--tracking-label); color: var(--muted);
-}
-.marquee:hover .marquee__track { animation-play-state: paused; }
-@keyframes marquee { to { transform: translateX(-50%); } }
-
 .feature-row {
   display: grid; gap: 2rem;
   grid-template-columns: repeat(auto-fit, minmax(min(15rem, 100%), 1fr));

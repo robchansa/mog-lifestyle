@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 
-from . import accounts, art, cart as cart_module, catalog, db, orders, stripe_api
+from . import accounts, cart as cart_module, catalog, db, orders, sales_tax, stripe_api
 from .config import config
 from .security import audit, valid_email
 from .ui import (
@@ -30,8 +30,10 @@ def order_summary(cart: cart_module.Cart, *, request: Request,
                      "-" + money(totals.discount_cents)))
     rows.append(("Shipping",
                  "Free" if not totals.shipping_cents else money(totals.shipping_cents)))
-    if totals.tax_cents:
-        rows.append(("Tax", money(totals.tax_cents)))
+    if sales_tax.enabled():
+        # The amount depends on the full shipping address; Stripe shows it
+        # as its own line before the customer pays.  Never a guessed figure.
+        rows.append(("Sales tax", "Added at payment"))
 
     row_html = "".join(
         f'<div class="summary__row"><span>{E(label)}</span><span>{E(value)}</span></div>'
@@ -72,13 +74,17 @@ def order_summary(cart: cart_module.Cart, *, request: Request,
 </form>
 """
 
+    tax_note = ('<p class="summary__note">Sales tax is calculated from your full '
+                'shipping address and shown as its own line before you pay.</p>'
+                if sales_tax.enabled() else "")
     return f"""
 <aside class="summary" aria-label="Order summary">
   <h2 class="eyebrow">Summary</h2>
   {row_html}
   <div class="summary__row summary__total">
-    <span>Total</span><span>{money(totals.total_cents)}</span>
+    <span>{"Total before tax" if sales_tax.enabled() else "Total"}</span><span>{money(totals.total_cents)}</span>
   </div>
+  {tax_note}
   {promo}
   {progress}
 </aside>
@@ -105,7 +111,7 @@ def cart_page(request: Request) -> Response:
         f"""
 <div class="line-item">
   <a class="line-item__media" href="/product/{E(line.slug)}">
-    <img src="{E(art.media_url(line.art_seed))}" alt="{E(line.title)}"
+    <img src="{E(catalog.thumbnail(line.slug, line.art_seed))}" alt="{E(line.title)}"
          width="800" height="1000" loading="lazy">
   </a>
   <div>
@@ -154,7 +160,7 @@ def cart_page(request: Request) -> Response:
     <div>
       {order_summary(cart, request=request)}
       <p style="margin-top:1rem">
-        {button("Checkout", href="/checkout", variant="solid", full=True)}
+        {button("Checkout", href="/checkout", variant="buy", full=True)}
       </p>
       <div class="trust">
         <span>{icon("check", size=14)} Secure checkout by Stripe</span>
@@ -290,7 +296,7 @@ def checkout_page(request: Request, errors: dict | None = None,
                placeholder="Delivery instructions, gift note…")}
       </section>
 
-      {button("Continue to payment", type_="submit", variant="solid", full=True)}
+      {button("Continue to payment", type_="submit", variant="buy", full=True)}
       <div class="trust">
         <span>{icon("check", size=14)} Card details never touch our servers</span>
         <span>{icon("check", size=14)} Stripe-secured payment</span>
@@ -332,6 +338,11 @@ def checkout_submit(request: Request) -> Response:
     if errors:
         return checkout_page(request, errors, "Check the highlighted fields.")
 
+    try:
+        sales_tax.ready_for_checkout()
+    except sales_tax.TaxUnavailable as exc:
+        return checkout_page(request, {}, str(exc))
+
     user_id = request.user["id"] if request.user else None
     if user_id and request.checked("save_address"):
         accounts.save_address(user_id, make_default=True, **values)
@@ -344,6 +355,8 @@ def checkout_submit(request: Request) -> Response:
     except orders.CheckoutError as exc:
         return checkout_page(request, {}, str(exc))
 
+    taxed = sales_tax.enabled()
+    sales_tax.mark_order(order["id"], "pending" if taxed else "not_collected")
     try:
         session = stripe_api.create_checkout_session(
             order_number=order["number"],
@@ -354,9 +367,21 @@ def checkout_submit(request: Request) -> Response:
             shipping_cents=order["shipping_cents"],
             discount_cents=order["discount_cents"],
             metadata={"cart_id": request.cart_id},
+            tax_customer=(sales_tax.stripe_customer(email, values, request.user)
+                          if taxed else None),
+            shipping_tax_code=sales_tax.SHIPPING if taxed else "",
         )
     except stripe_api.StripeError as exc:
         orders.cancel(order, reason="[payment setup failed]", actor="system")
+        if taxed and exc.code in sales_tax.LOCATION_ERRORS:
+            audit("tax.address_rejected", actor=email, subject=order["number"],
+                  detail=f"{exc.code}: {exc}")
+            return checkout_page(request, {}, sales_tax.ADDRESS_MESSAGE)
+        if taxed:
+            # Never fall back to an untaxed payment when tax is on.
+            return checkout_page(request, {},
+                                 "We couldn't calculate sales tax just now, so "
+                                 "nothing was charged. Please try again in a moment.")
         return checkout_page(request, {},
                              f"We couldn't start the payment: {exc}")
 
@@ -372,14 +397,16 @@ def checkout_complete(request: Request) -> Response:
 
     if order["status"] == "pending":
         try:
-            session = stripe_api.retrieve_checkout_session(order["payment_ref"])
+            session = stripe_api.retrieve_checkout_session(
+                order["payment_ref"], with_tax=sales_tax.enabled())
         except stripe_api.StripeError:
             session = {}
         if session.get("payment_status") == "paid":
             intent = session.get("payment_intent") or ""
             if isinstance(intent, dict):
                 intent = intent.get("id", "")
-            order = orders.mark_paid(order, payment_intent=intent)
+            sales_tax.record_from_session(order, session)     # before the receipt
+            order = orders.mark_paid(orders.get(order["id"]), payment_intent=intent)
 
     if order["status"] == "pending":
         content = f"""
@@ -422,7 +449,7 @@ def checkout_complete(request: Request) -> Response:
         {"".join(f'''
         <div class="line-item">
           <span class="line-item__media">
-            <img src="{E(art.media_url(i['art_seed']))}" alt="" width="800" height="1000">
+            <img src="{E(catalog.thumbnail(i['slug'], i['art_seed']))}" alt="" width="800" height="1000">
           </span>
           <span>
             <a class="line-item__title" href="/product/{E(i['slug'])}">{E(i['title'])}</a>
@@ -446,6 +473,7 @@ def checkout_complete(request: Request) -> Response:
       </div>
       {f'''<div class="summary__row summary__row--muted"><span>Discount</span>
            <span>-{money(order['discount_cents'])}</span></div>''' if order['discount_cents'] else ''}
+      {_tax_rows(order)}
       <div class="summary__row summary__total">
         <span>Paid</span><span>{money(order['total_cents'])}</span>
       </div>
@@ -459,6 +487,20 @@ def checkout_complete(request: Request) -> Response:
     return html_response(layout(request, content, title=f"Order {order['number']}"))
 
 
+def _tax_rows(order) -> str:
+    """Sales tax on the confirmation: the total, then each jurisdiction."""
+    if order["tax_status"] in ("", "not_collected") and not order["tax_cents"]:
+        return ""
+    lines = sales_tax.breakdown(order)
+    detail = "".join(
+        f'<div class="summary__row summary__row--muted summary__row--sub">'
+        f'<span>{E(line.label)}</span><span>{money(line.amount_cents)}</span></div>'
+        for line in lines
+    )
+    return (f'<div class="summary__row summary__row--muted"><span>Sales tax</span>'
+            f'<span>{money(order["tax_cents"])}</span></div>{detail}')
+
+
 @router.get("/checkout/cancelled")
 def checkout_cancelled(request: Request) -> Response:
     order = orders.get_by_number(request.get("order"))
@@ -469,7 +511,7 @@ def checkout_cancelled(request: Request) -> Response:
 <div class="shell">
   {empty_state("Payment cancelled",
                "Nothing was charged and your bag is exactly as you left it.",
-               button("Back to bag", href="/cart", variant="solid"),
+               button("Back to bag", href="/cart", variant="buy"),
                heading="h1")}
 </div>
 """
@@ -514,6 +556,17 @@ def stripe_webhook(request: Request) -> Response:
             intent = obj.get("payment_intent") or ""
             if isinstance(intent, dict):
                 intent = intent.get("id", "")
+            if order["status"] == "pending":
+                session = obj
+                if sales_tax.enabled() and obj.get("id"):
+                    # The event omits the per-jurisdiction lines; fetch them.
+                    try:
+                        session = stripe_api.retrieve_checkout_session(
+                            obj["id"], with_tax=True)
+                    except stripe_api.StripeError:
+                        session = obj        # recorded, and flagged for review
+                sales_tax.record_from_session(order, session)
+                order = orders.get(order["id"])
             orders.mark_paid(order, payment_intent=intent)
 
     elif kind in ("checkout.session.expired", "checkout.session.async_payment_failed"):

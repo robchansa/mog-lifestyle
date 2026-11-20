@@ -124,6 +124,12 @@ ADDED_COLUMNS: tuple[tuple[str, str, str], ...] = (
     ("newsletter", "consent_ip", "TEXT NOT NULL DEFAULT ''"),
     ("newsletter", "consent_user_agent", "TEXT NOT NULL DEFAULT ''"),
     ("newsletter", "unsubscribed_at", "TEXT"),
+    ("products", "tax_code", "TEXT NOT NULL DEFAULT 'txcd_30011000'"),
+    ("users", "tax_exempt_certificate", "TEXT NOT NULL DEFAULT ''"),
+    ("users", "tax_exempt_state", "TEXT NOT NULL DEFAULT ''"),
+    ("users", "tax_exempt_until", "TEXT"),
+    ("orders", "tax_status", "TEXT NOT NULL DEFAULT ''"),
+    ("orders", "tax_detail", "TEXT NOT NULL DEFAULT ''"),
 )
 
 

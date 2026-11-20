@@ -132,6 +132,18 @@ def _rows_html(rows: list[tuple[str, str]]) -> str:
     )
 
 
+def _tax_rows(order: Mapping[str, Any], money) -> list[tuple[str, str]]:
+    """Sales tax as charged by Stripe Tax, then each jurisdiction's share."""
+    keys = order.keys() if hasattr(order, "keys") else []
+    status = order["tax_status"] if "tax_status" in keys else ""
+    if not order["tax_cents"] and status in ("", "not_collected"):
+        return []
+    from .sales_tax import breakdown
+    rows = [("Sales tax", money(order["tax_cents"]))]
+    rows += [(f"  {line.label}", money(line.amount_cents)) for line in breakdown(order)]
+    return rows
+
+
 def order_confirmation(order: Mapping[str, Any], items: list[Any],
                        *, to_address: str) -> int:
     from .ui import money
@@ -147,7 +159,7 @@ def order_confirmation(order: Mapping[str, Any], items: list[Any],
         *([("Discount", "-" + money(order["discount_cents"]))]
           if order["discount_cents"] else []),
         ("Shipping", money(order["shipping_cents"]) if order["shipping_cents"] else "Free"),
-        *([("Tax", money(order["tax_cents"]))] if order["tax_cents"] else []),
+        *_tax_rows(order, money),
         ("Total", money(order["total_cents"])),
     ]
     text = f"""Thank you — your order is confirmed.

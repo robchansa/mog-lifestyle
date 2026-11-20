@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from . import accounts, art, mailer, orders
+from . import accounts, catalog, mailer, orders
 from .config import config
 from .security import (
     HONEYPOT_FIELD, TIMESTAMP_FIELD, audit, spam_signals, valid_email,
@@ -267,7 +267,7 @@ def account_orders(request: Request) -> Response:
                 f"""
                 <div class="line-item">
                   <span class="line-item__media">
-                    <img src="{E(art.media_url(i['art_seed']))}" alt=""
+                    <img src="{E(catalog.thumbnail(i['slug'], i['art_seed']))}" alt=""
                          width="800" height="1000" loading="lazy">
                   </span>
                   <span>
