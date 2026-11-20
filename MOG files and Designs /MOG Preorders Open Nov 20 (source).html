@@ -1,0 +1,138 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>MOG preorder date</title>
+<style>
+  :root {
+    --ink: #f4f2ef;
+    --muted: #b3b0b7;
+    --hairline: rgba(244, 242, 239, .22);
+    --display: "Didot", "Bodoni 72", "Hoefler Text", "Times New Roman", serif;
+    --sans: -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body { width: 1080px; height: 1350px; background: #0b0b0c; overflow: hidden; }
+  body {
+    font-family: var(--sans); color: var(--ink);
+    -webkit-font-smoothing: antialiased;
+  }
+  .canvas { position: relative; width: 1080px; height: 1350px; isolation: isolate; }
+  .media { position: absolute; inset: 0; z-index: -1; overflow: hidden; }
+  .media img {
+    width: 100%; height: 100%; object-fit: cover; object-position: 60% 20%;
+  }
+  .media::after {
+    content: ""; position: absolute; inset: 0;
+    background:
+      linear-gradient(100deg, rgba(7,7,9,.84) 0%, rgba(7,7,9,.66) 45%,
+                      rgba(7,7,9,.38) 75%, rgba(7,7,9,.48) 100%),
+      linear-gradient(to bottom, rgba(7,7,9,.55) 0%, rgba(7,7,9,.15) 30%,
+                      rgba(7,7,9,.45) 60%, rgba(7,7,9,.92) 100%);
+  }
+
+  .inner { position: absolute; inset: 0; padding: 64px 64px 0; display: flex; flex-direction: column; }
+
+  .wordmark { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 10px; }
+  .wordmark__mark {
+    width: 220px; aspect-ratio: 1087 / 304; background: var(--ink);
+    -webkit-mask: url("WORDMARK") no-repeat center / contain;
+            mask: url("WORDMARK") no-repeat center / contain;
+  }
+  .wordmark__tag {
+    font-size: 15px; letter-spacing: .34em; text-transform: uppercase;
+    color: rgba(244, 242, 239, .72); padding-left: 3px;
+  }
+
+  .eyebrow {
+    margin-top: 118px;
+    font-size: 21px; font-weight: 500; letter-spacing: .24em; text-transform: uppercase;
+    color: var(--muted);
+  }
+  h1 {
+    margin-top: 26px;
+    font-family: var(--display); font-weight: 400;
+    font-size: 104px; line-height: .98; letter-spacing: -.015em;
+  }
+
+  .date {
+    margin-top: 48px;
+    display: grid; grid-template-columns: 1fr 1fr 1.25fr;
+    border-top: 1px solid var(--hairline); border-bottom: 1px solid var(--hairline);
+  }
+  .unit { padding: 34px 28px 30px; border-left: 1px solid var(--hairline); }
+  .unit:first-child { border-left: 0; padding-left: 0; }
+  .unit__value {
+    display: block;
+    font-family: var(--display); font-weight: 400;
+    font-size: 132px; line-height: .9; letter-spacing: -.02em;
+    font-variant-numeric: lining-nums;
+  }
+  .unit__value small { font-size: .5em; letter-spacing: 0; margin-left: .12em; }
+  .unit__label {
+    display: block; margin-top: 22px;
+    font-size: 19px; letter-spacing: .22em; text-transform: uppercase; color: var(--muted);
+  }
+  .when { margin-top: 30px; font-size: 26px; color: var(--muted); }
+  .when strong { color: var(--ink); font-weight: 400; }
+
+  .panel {
+    margin-top: auto; margin-bottom: 40px;
+    border: 1px solid var(--hairline);
+    background: rgba(11, 11, 12, .74);
+    padding: 44px 52px 48px;
+  }
+  .panel h2 {
+    font-family: var(--display); font-weight: 400;
+    font-size: 60px; line-height: 1; letter-spacing: -.01em;
+  }
+  .panel p { margin-top: 18px; font-size: 25px; line-height: 1.55; color: var(--muted); max-width: 30ch; }
+  .cta { margin-top: 34px; display: flex; gap: 12px; }
+  .cta__site {
+    flex: 1; display: flex; align-items: center;
+    border: 1px solid #76767c; background: #141417;
+    padding: 0 28px; height: 88px;
+    font-size: 28px; letter-spacing: .02em; color: var(--ink);
+  }
+  .cta__btn {
+    display: flex; align-items: center; justify-content: center;
+    padding: 0 44px; height: 88px; background: var(--ink); color: #0b0b0c;
+    font-size: 21px; font-weight: 500; letter-spacing: .24em; text-transform: uppercase;
+  }
+
+  .foot {
+    position: absolute; left: 64px; right: 64px; bottom: 0; height: 0;
+  }
+</style>
+</head>
+<body>
+<div class="canvas">
+  <div class="media"><img src="PHOTO" alt=""></div>
+  <div class="inner">
+    <div class="wordmark">
+      <span class="wordmark__mark"></span>
+      <span class="wordmark__tag">It’s a lifestyle</span>
+    </div>
+
+    <p class="eyebrow">Preorder</p>
+    <h1>Preorders Open</h1>
+
+    <div class="date">
+      <div class="unit"><span class="unit__value">Nov</span><span class="unit__label">2026</span></div>
+      <div class="unit"><span class="unit__value">20</span><span class="unit__label">Friday</span></div>
+      <div class="unit"><span class="unit__value">10<small>AM</small></span><span class="unit__label">Mountain Time</span></div>
+    </div>
+    <p class="when">Opens <strong>Friday, November 20, 2026 at 10:00 AM MST</strong></p>
+
+    <div class="panel">
+      <h2>Be first in line.</h2>
+      <p>One email the moment preorders open. Drops and restocks after that. No noise.</p>
+      <div class="cta">
+        <span class="cta__site">moglifestyle.fit</span>
+        <span class="cta__btn">Notify Me</span>
+      </div>
+    </div>
+  </div>
+</div>
+</body>
+</html>
